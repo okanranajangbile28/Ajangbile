@@ -34,6 +34,8 @@ const MemberDirectory = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchMembers = async () => {
       try {
         setLoading(true);
@@ -52,18 +54,31 @@ const MemberDirectory = () => {
           ? data
           : Array.isArray(data.members)
             ? data.members
-            : [];
+            : Array.isArray(data?.data?.members)
+              ? data.data.members
+              : [];
 
-        setMembers(directoryMembers);
+        if (!cancelled) {
+          setMembers(directoryMembers);
+        }
       } catch (error) {
         console.error("Member directory error:", error);
-        setMembers([]);
+
+        if (!cancelled) {
+          setMembers([]);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchMembers();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const filteredMembers = useMemo(() => {
@@ -141,7 +156,7 @@ const MemberDirectory = () => {
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(event) => setSearch(event.target.value)}
               placeholder="Search by name, chieftaincy title, occupation, city or state..."
               className="w-full rounded-xl border border-gray-200 bg-gray-50 py-3.5 pl-12 pr-4 text-sm text-gray-800 outline-none transition focus:border-purple-500 focus:bg-white focus:ring-2 focus:ring-purple-100"
             />
@@ -286,15 +301,17 @@ const MemberDirectory = () => {
                       )}
                     </div>
 
-                    {/* Profile button */}
+                    {/* View Member */}
                     <div className="mt-6">
-                      <button
-                        type="button"
+                      <Link
+                        to={`/member-directory/${encodeURIComponent(
+                          member._id || member.username || "",
+                        )}`}
                         className="flex w-full items-center justify-center gap-2 rounded-xl bg-purple-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-purple-800"
                       >
                         <User size={16} />
                         View Member
-                      </button>
+                      </Link>
                     </div>
                   </div>
                 </div>

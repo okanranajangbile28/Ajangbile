@@ -110,6 +110,8 @@ const MemberProfile = lazy(() => import("../pages/MemberProfile"));
 
 const MemberDirectory = lazy(() => import("../pages/MemberDirectory"));
 
+const MemberDetails = lazy(() => import("../pages/MemberDetails"));
+
 const HeritageLearning = lazy(() => import("../pages/HeritageLearning"));
 
 const Gallery = lazy(() => import("../pages/Gallery"));
@@ -372,6 +374,8 @@ const App = () => {
           <Route path="/ogboni-edit-profile" element={<OgboniEditProfile />} />
 
           <Route path="/member-directory" element={<MemberDirectory />} />
+
+          <Route path="/member-directory/:id" element={<MemberDetails />} />
 
           <Route path="/heritage-learning" element={<HeritageLearning />} />
 
