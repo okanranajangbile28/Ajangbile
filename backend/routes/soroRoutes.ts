@@ -1,78 +1,61 @@
 import express from 'express';
-import BlogV2 from '../models/BlogV2';
-import { syncSoroRss, cleanSoroContent } from '../services/soroRssService';
+import rateLimit from 'express-rate-limit';
+
+import { protect, restrictTo } from '../controllers/authControllers';
+
+import { syncSoroRss } from '../services/soroRssService';
 
 const router = express.Router();
 
-// Temporary/manual Soro RSS sync
-router.post('/sync', async (_req, res) => {
+// ================= AUTHENTICATION =================
+
+router.use(protect);
+router.use(restrictTo('admin', 'developer'));
+
+// ================= RATE LIMITING =================
+
+const soroSyncLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many synchronization requests. Please try again later.',
+  },
+});
+
+// ================= MANUAL RSS SYNCHRONIZATION =================
+
+router.post('/sync', soroSyncLimiter, async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+
   try {
     const result = await syncSoroRss();
 
-    res.status(200).json({
-      success: true,
-      message: 'Soro RSS sync completed.',
-      ...result,
-    });
-  } catch (error: any) {
-    console.error('❌ Soro RSS sync failed:', error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message || 'Soro RSS sync failed.',
-    });
-  }
-});
-
-// Repair the two Soro articles that were imported before
-// source and soroGuid were added to the BlogV2 model.
-router.post('/repair', async (_req, res) => {
-  try {
-    const repairs = [
-      {
-        title: 'Okanran Ajangbile Meaning and Cultural Context',
-        guid: 'ff1effe8-3aed-415f-9eeb-14e5a29f72c9',
-      },
-      {
-        title: 'Ajangbile Family History and Living Memory',
-        guid: 'a9d43b8b-d5e5-4457-8673-6ba7924be077',
-      },
-    ];
-
-    let repaired = 0;
-
-    for (const repair of repairs) {
-      const article = await BlogV2.findOne({
-        title: repair.title,
+    if (result.busy) {
+      res.status(409).json({
+        success: false,
+        message: 'Soro synchronization is already running.',
+        ...result,
       });
-
-      if (!article) {
-        console.log(`⚠️ Article not found: ${repair.title}`);
-        continue;
-      }
-
-      article.content = cleanSoroContent(article.content || '');
-      article.source = 'soro';
-      article.soroGuid = repair.guid;
-
-      await article.save();
-
-      repaired++;
-
-      console.log(`🔧 Repaired Soro article: ${article.title}`);
+      return;
     }
 
     res.status(200).json({
-      success: true,
-      message: 'Existing Soro articles repaired successfully.',
-      repaired,
+      success: result.failed === 0,
+      message:
+        result.failed === 0
+          ? 'Soro RSS sync completed.'
+          : 'Soro RSS sync completed with some failed articles.',
+      ...result,
     });
-  } catch (error: any) {
-    console.error('❌ Soro repair failed:', error);
+  } catch {
+    console.error('[Soro] Manual synchronization failed.');
 
     res.status(500).json({
       success: false,
-      message: error.message || 'Soro repair failed.',
+      message: 'Unable to synchronize the Soro RSS feed.',
     });
   }
 });

@@ -1,33 +1,96 @@
-import cron from 'node-cron';
+import cron, { ScheduledTask } from 'node-cron';
 import { syncSoroRss } from './soroRssService';
 
-export const startSoroScheduler = () => {
-  console.log('🤖 Soro automatic sync scheduler started.');
-  console.log('⏰ Soro RSS will be checked every hour.');
+// ======================================================
+// SCHEDULER STATE
+// ======================================================
 
-  // Run once when the backend starts.
-  void syncSoroRss()
-    .then((result) => {
-      console.log(
-        `🤖 Initial Soro sync complete — Imported: ${result.imported}, Skipped: ${result.skipped}`,
-      );
-    })
-    .catch((error) => {
-      console.error('❌ Initial Soro sync failed:', error);
-    });
+let scheduledTask: ScheduledTask | null = null;
+let activeSync: Promise<void> | null = null;
+let stopping = false;
 
-  // Run at the beginning of every hour.
-  cron.schedule('0 * * * *', async () => {
-    console.log('⏰ Running scheduled Soro RSS sync...');
+// ======================================================
+// SAFE SORO SYNCHRONIZATION
+// ======================================================
 
-    try {
+const runSync = (source: 'initial' | 'scheduled'): Promise<void> => {
+  if (stopping) {
+    return Promise.resolve();
+  }
+
+  if (activeSync) {
+    console.log('[Soro] Synchronization already running. Skipping.');
+
+    return activeSync;
+  }
+
+  activeSync = Promise.resolve()
+    .then(async () => {
+      console.log(`[Soro] Starting ${source} sync.`);
+
       const result = await syncSoroRss();
 
       console.log(
-        `🤖 Scheduled Soro sync complete — Imported: ${result.imported}, Skipped: ${result.skipped}`,
+        `[Soro] Sync completed. Imported: ${result.imported}, Skipped: ${result.skipped}`,
       );
-    } catch (error) {
-      console.error('❌ Scheduled Soro RSS sync failed:', error);
-    }
-  });
+    })
+    .catch(() => {
+      console.error(`[Soro] ${source} synchronization failed.`);
+    })
+    .finally(() => {
+      activeSync = null;
+    });
+
+  return activeSync;
+};
+
+// ======================================================
+// START SCHEDULER
+// ======================================================
+
+export const startSoroScheduler = (): void => {
+  if (scheduledTask || stopping) {
+    return;
+  }
+
+  scheduledTask = cron.schedule(
+    '0 * * * *',
+    async () => {
+      await runSync('scheduled');
+    },
+    {
+      name: 'soro-rss-sync',
+      timezone: 'Africa/Lagos',
+      noOverlap: true,
+    },
+  );
+
+  console.log('[Soro] Automatic scheduler started.');
+  console.log('[Soro] RSS synchronization runs hourly.');
+
+  // Synchronize once when the backend starts.
+  void runSync('initial');
+};
+
+// ======================================================
+// STOP SCHEDULER
+// ======================================================
+
+export const stopSoroScheduler = async (): Promise<void> => {
+  stopping = true;
+
+  if (scheduledTask) {
+    await scheduledTask.stop();
+    await scheduledTask.destroy();
+
+    scheduledTask = null;
+  }
+
+  if (activeSync) {
+    console.log('[Soro] Waiting for active synchronization to finish.');
+
+    await activeSync;
+  }
+
+  console.log('[Soro] Scheduler stopped.');
 };

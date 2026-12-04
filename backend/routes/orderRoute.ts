@@ -1,11 +1,11 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 
 import {
   getAllOrders,
   getOrder,
   deleteOrder,
   updateOrder,
-  getMyOrders,
   orderPerTime,
   percentageChangeOrder,
   aggregateOrders,
@@ -21,13 +21,10 @@ import {
   payStackWebHook,
   updatePayStackOrder,
   verifyOrder,
+  getCheckoutSession as paystackCheckoutSession,
 } from '../controllers/paystackCheckout';
 
 import { captureOrder, createOrder } from '../controllers/paypalCheckout';
-
-// ======================================================
-// IMAGE UPLOAD
-// ======================================================
 
 import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
 
@@ -41,58 +38,83 @@ import {
 const router = express.Router();
 
 // ======================================================
-// USER ORDER HISTORY
+// PAYMENT RATE LIMITING
 // ======================================================
 
-router.get('/myOrders', getMyOrders);
+const checkoutLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  message: {
+    status: 'fail',
+    message: 'Too many payment requests. Please try again later.',
+  },
+});
+
+const receiptUploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  message: {
+    status: 'fail',
+    message: 'Too many receipt uploads. Please try again later.',
+  },
+});
 
 // ======================================================
-// PAYSTACK
+// PUBLIC PAYMENT WEBHOOKS
+//
+// Payment providers must be able to reach these routes
+// without normal user authentication.
 // ======================================================
+
+router.post('/stripe/webhook', webhookCheckout);
 
 router.post('/paystack/webhook', payStackWebHook);
 
 // ======================================================
-// PAYPAL
+// PAYPAL CHECKOUT
 // ======================================================
 
-router.route('/paypal').post(createOrder);
+router.post('/paypal', checkoutLimiter, createOrder);
 
-router.route('/paypal/:orderID/pay').post(captureOrder);
+router.post('/paypal/:orderID/pay', checkoutLimiter, captureOrder);
 
 // ======================================================
 // STRIPE CHECKOUT
 // ======================================================
 
-router.route('/stripe-checkout').post(getCheckoutSession);
+router.post('/stripe-checkout', checkoutLimiter, getCheckoutSession);
+
+// ======================================================
+// PAYSTACK CHECKOUT
+//
+// Controller remains temporarily disabled until
+// secure payment processing is completed.
+// ======================================================
+
+router.post(
+  '/paystack/checkout-session',
+  checkoutLimiter,
+  paystackCheckoutSession,
+);
+
+router.get('/paystack/verify/:reference', checkoutLimiter, verifyOrder);
 
 // ======================================================
 // BANK TRANSFER RECEIPT UPLOAD
 // ======================================================
-//
-// Step 1:
-// Customer uploads the payment receipt.
-//
-// POST:
-// /api/order/bank-transfer/receipt
-//
-// FormData:
-// image = receipt image
-//
-// uploadPhoto()
-//      ↓
-// cloudUpload()
-//      ↓
-// Cloudinary
-//
-// This route returns the Cloudinary receipt URL.
-//
-// ======================================================
 
 router.post(
   '/bank-transfer/receipt',
+  receiptUploadLimiter,
   uploadPhoto(),
   cloudUpload('bank-transfer-receipts'),
+
   (req, res) => {
     const receiptUrl = req.body.images?.[0];
 
@@ -111,6 +133,7 @@ router.post(
       message: 'Payment receipt uploaded successfully.',
       receiptUrl,
       url: receiptUrl,
+
       data: {
         receiptUrl,
         url: receiptUrl,
@@ -120,107 +143,79 @@ router.post(
 );
 
 // ======================================================
-// BANK TRANSFER ORDER
-// ======================================================
-//
-// Customer creates the order after providing:
-// - Cart
-// - Shipping information
-// - Bank transfer receipt
-//
-// POST:
-// /api/order/bank-transfer
-//
+// PUBLIC BANK TRANSFER ORDER CREATION
 // ======================================================
 
-router.post('/bank-transfer', createBankTransferOrder);
-
-// ======================================================
-// SUBMIT RECEIPT TO EXISTING BANK TRANSFER ORDER
-// ======================================================
-//
-// If the order already exists and the customer needs
-// to attach/update the receipt:
-//
-// PATCH:
-// /api/order/bank-transfer/:orderReference
-//
-// Body:
-// {
-//   receiptUrl: "https://res.cloudinary.com/..."
-// }
-//
-// ======================================================
-
-router.patch('/bank-transfer/:orderReference', submitBankTransferReceipt);
-
-// ======================================================
-// ADMIN VERIFY BANK TRANSFER PAYMENT
-// ======================================================
-//
-// PATCH:
-// /api/order/bank-transfer/:orderId/verify
-//
-// Only authenticated admin/developer users can verify.
-//
-// When verified:
-// - bankTransferStatus = Verified
-// - paymentInfo.status = paid
-// - paidAt is recorded
-// - bankTransferVerifiedAt is recorded
-// - bankTransferVerifiedBy is recorded
-// - customer confirmation email is sent
-//
-// ======================================================
-
-router.patch(
-  '/bank-transfer/:orderId/verify',
-  protect,
-  restrictTo('admin', 'developer'),
-  verifyBankTransferOrder,
-);
-
-// ======================================================
-// STRIPE WEBHOOK
-// ======================================================
-//
-// Stripe calls this endpoint after checkout.
-//
-// IMPORTANT:
-// This route must remain available without normal
-// authentication because Stripe itself calls it.
-//
-// ======================================================
-
-router.route('/stripe/webhook').post(webhookCheckout);
-
-// ======================================================
-// PAYSTACK ADMIN / VERIFICATION
-// ======================================================
-
-router.route('/paystack/verify/:reference').get(verifyOrder);
-
-router.route('/paystack/:id').patch(updatePayStackOrder);
+router.post('/bank-transfer', checkoutLimiter, createBankTransferOrder);
 
 // ======================================================
 // STRIPE SHIPPING
 // ======================================================
 
-router.route('/stripe/shipping').get(listShipping).post(shippingRate);
+router.get('/stripe/shipping', listShipping);
 
 // ======================================================
-// ORDERS
-// ======================================================
-//
-// NOTE:
-// These routes are intentionally left as they currently
-// work in your application.
-//
-// Admin protection can be applied separately if needed.
-//
+// AUTHENTICATION REQUIRED BELOW THIS POINT
 // ======================================================
 
-router.route('/').get(getAllOrders);
+router.use(protect);
+
+// ======================================================
+// USER ORDER HISTORY
+//
+// Temporarily disabled until order ownership is
+// implemented in the Order model.
+// ======================================================
+
+router.get('/myOrders', (_req, res) => {
+  res.status(503).json({
+    status: 'fail',
+    message: 'Customer order history is temporarily unavailable.',
+  });
+});
+
+// ======================================================
+// ADMIN AND DEVELOPER ACCESS ONLY
+// ======================================================
+
+router.use(restrictTo('admin', 'developer'));
+
+// ======================================================
+// BANK TRANSFER VERIFICATION
+// ======================================================
+
+router.patch('/bank-transfer/:orderId/verify', verifyBankTransferOrder);
+
+// ======================================================
+// BANK TRANSFER RECEIPT UPDATE
+//
+// Restricted until secure customer ownership
+// verification is implemented.
+// ======================================================
+
+router.patch('/bank-transfer/:orderReference', submitBankTransferReceipt);
+
+// ======================================================
+// PAYSTACK ADMIN ORDER UPDATE
+// ======================================================
+
+router.patch('/paystack/:id', updatePayStackOrder);
+
+// ======================================================
+// STRIPE SHIPPING MANAGEMENT
+// ======================================================
+
+router.post('/stripe/shipping', shippingRate);
+
+// ======================================================
+// ADMIN ORDER LIST
+// ======================================================
+
+router.get('/', getAllOrders);
+
+// ======================================================
+// ADMIN SALES STATISTICS
+// ======================================================
 
 router.get('/totalOrder', orderPerTime);
 
@@ -231,7 +226,7 @@ router.get('/bestSellers', bestSellers);
 router.get('/pctChange', percentageChangeOrder);
 
 // ======================================================
-// SINGLE ORDER
+// ADMIN SINGLE ORDER MANAGEMENT
 // ======================================================
 
 router.route('/:id').get(getOrder).delete(deleteOrder).patch(updateOrder);

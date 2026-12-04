@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { Request, Response } from 'express';
+import validator from 'validator';
+import { isValidObjectId } from 'mongoose';
 
 import User from '../models/userModel';
 import catchAsync from '../utils/catchAsync';
@@ -8,31 +10,103 @@ import AppError from '../utils/appError';
 import { sendMail } from '../utils/email';
 import { IUser } from '../types';
 
+// ======================================================
+// JWT CONFIGURATION
+// ======================================================
+
+const getJWTSecret = (): string => {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret || secret.length < 32) {
+    throw new AppError('Authentication configuration error', 500);
+  }
+
+  return secret;
+};
+
 const signToken = (id: string) =>
-  jwt.sign({ id }, process.env.JWT_SECRET as string, {
-    expiresIn: process.env.JWT_EXPIRES_IN,
-  });
+  jwt.sign(
+    {
+      id,
+      type: 'website-user',
+    },
+    getJWTSecret(),
+    {
+      algorithm: 'HS256',
+      expiresIn: process.env.JWT_EXPIRES_IN,
+    },
+  );
+
+// ======================================================
+// INPUT VALIDATION
+// ======================================================
+
+const normalizeEmail = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const email = value.trim().toLowerCase();
+
+  if (email.length > 254 || !validator.isEmail(email)) {
+    return null;
+  }
+
+  return email;
+};
+
+const isValidLoginPassword = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  Buffer.byteLength(value, 'utf8') <= 4096;
+
+const isValidNewPassword = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length >= 8 &&
+  Buffer.byteLength(value, 'utf8') <= 72;
+
+// ======================================================
+// AUTHENTICATION COOKIE
+// ======================================================
+
+const cookieOptions = () => ({
+  httpOnly: true,
+
+  secure: process.env.NODE_ENV === 'production',
+
+  sameSite:
+    process.env.NODE_ENV === 'production'
+      ? ('none' as const)
+      : ('lax' as const),
+
+  path: '/',
+});
+
+// ======================================================
+// CREATE AND SEND JWT
+// ======================================================
 
 const createSendToken = (
   user: IUser,
   statusCode: number,
-  req: Request,
+  _req: Request,
   res: Response,
 ) => {
   const token = signToken(user.id);
 
+  const cookieDays = Number(process.env.JWT_COOKIE_EXPIRES_IN);
+
+  if (!Number.isFinite(cookieDays) || cookieDays <= 0) {
+    throw new AppError('Authentication configuration error', 500);
+  }
+
   res.cookie('jwt', token, {
-    expires: new Date(
-      Date.now() +
-        Number(process.env.JWT_COOKIE_EXPIRES_IN) * 24 * 60 * 60 * 1000,
-    ),
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-    path: '/',
+    ...cookieOptions(),
+
+    expires: new Date(Date.now() + cookieDays * 24 * 60 * 60 * 1000),
   });
 
-  user.password = '';
+  res.set('Cache-Control', 'no-store');
 
   res.status(statusCode).json({
     status: 'success',
@@ -45,7 +119,30 @@ const createSendToken = (
   });
 };
 
+// ======================================================
+// USER REGISTRATION
+// ======================================================
+
 export const signup = catchAsync(async (req, res, next) => {
+  const email = normalizeEmail(req.body.email);
+
+  if (!email) {
+    return next(new AppError('Please provide a valid email', 400));
+  }
+
+  if (!isValidNewPassword(req.body.password)) {
+    return next(
+      new AppError(
+        'Password must contain at least 8 characters and must not exceed 72 bytes.',
+        400,
+      ),
+    );
+  }
+
+  if (req.body.password !== req.body.passwordConfirm) {
+    return next(new AppError('Passwords are not the same', 400));
+  }
+
   const newUser = await User.create({
     firstname: req.body.firstname,
 
@@ -55,7 +152,21 @@ export const signup = catchAsync(async (req, res, next) => {
 
     username: req.body.username,
 
-    email: req.body.email,
+    email,
+
+    phone: req.body.phone,
+
+    gender: req.body.gender,
+
+    occupation: req.body.occupation,
+
+    state: req.body.state,
+
+    localGovernment: req.body.localGovernment,
+
+    city: req.body.city,
+
+    address: req.body.address,
 
     photo: req.body.images?.[0] || '',
 
@@ -63,18 +174,25 @@ export const signup = catchAsync(async (req, res, next) => {
 
     passwordConfirm: req.body.passwordConfirm,
 
-    // Nobody can create admin account
     role: 'member',
+
+    approvalStatus: 'Pending',
   });
 
   createSendToken(newUser, 201, req, res);
 });
 
-export const login = catchAsync(async (req, res, next) => {
-  const { email, password } = req.body;
+// ======================================================
+// NORMAL LOGIN
+// ======================================================
 
-  if (!email || !password) {
-    return next(new AppError('Please provide email and password!', 400));
+export const login = catchAsync(async (req, res, next) => {
+  const email = normalizeEmail(req.body.email);
+
+  const password = req.body.password;
+
+  if (!email || !isValidLoginPassword(password)) {
+    return next(new AppError('Please provide a valid email and password', 400));
   }
 
   const user = await User.findOne({
@@ -88,77 +206,126 @@ export const login = catchAsync(async (req, res, next) => {
   createSendToken(user, 200, req, res);
 });
 
-export const adminLogin = catchAsync(async (req, res, next) => {
-  const { email, password } = req.body;
+// ======================================================
+// ADMIN LOGIN
+// ======================================================
 
-  if (!email || !password) {
-    return next(new AppError('Please provide admin email and password', 400));
+export const adminLogin = catchAsync(async (req, res, next) => {
+  const email = normalizeEmail(req.body.email);
+
+  const password = req.body.password;
+
+  if (!email || !isValidLoginPassword(password)) {
+    return next(new AppError('Please provide valid admin credentials', 400));
   }
 
   const user = await User.findOne({
     email,
   }).select('+password');
 
-  if (!user || !(await user.correctPassword(password, user.password))) {
+  if (
+    !user ||
+    !(await user.correctPassword(password, user.password)) ||
+    (user.role !== 'admin' && user.role !== 'developer')
+  ) {
     return next(new AppError('Incorrect admin credentials', 401));
-  }
-
-  if (user.role !== 'admin' && user.role !== 'developer') {
-    return next(new AppError('You do not have admin access', 403));
   }
 
   createSendToken(user, 200, req, res);
 });
 
-export const logout = (req: Request, res: Response) => {
-  res.cookie('jwt', '', {
-    expires: new Date(0),
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-    path: '/',
-  });
+// ======================================================
+// LOGOUT
+// ======================================================
+
+export const logout = (_req: Request, res: Response) => {
+  res.clearCookie('jwt', cookieOptions());
+
+  res.set('Cache-Control', 'no-store');
 
   res.status(200).json({
     status: 'success',
   });
 };
 
+// ======================================================
+// VERIFY JWT
+// ======================================================
+
 const jwtVerifyPromisified = (
   token: string,
   secret: string,
-): Promise<JwtPayload> => {
-  return new Promise((resolve, reject) => {
-    jwt.verify(token, secret, (err, decoded) => {
-      if (err) {
-        reject(err);
-      } else {
+): Promise<JwtPayload> =>
+  new Promise((resolve, reject) => {
+    jwt.verify(
+      token,
+      secret,
+      {
+        algorithms: ['HS256'],
+      },
+      (err, decoded) => {
+        if (err) {
+          return reject(err);
+        }
+
+        if (!decoded || typeof decoded === 'string') {
+          return reject(new Error('Invalid token'));
+        }
+
         resolve(decoded as JwtPayload);
-      }
-    });
+      },
+    );
   });
-};
+
+// ======================================================
+// PROTECT PRIVATE ROUTES
+// ======================================================
 
 export const protect = catchAsync<'auth'>(async (req, res, next) => {
-  let token;
+  let token: string | undefined;
 
-  if (
-    req.headers.authorization &&
-    req.headers.authorization.startsWith('Bearer')
-  ) {
-    token = req.headers.authorization.split(' ')[1];
-  } else if (req.cookies.jwt) {
+  const authorization = req.headers.authorization;
+
+  if (authorization) {
+    const match = authorization.match(/^Bearer\s+(\S+)$/i);
+
+    if (!match) {
+      return next(new AppError('Invalid authorization header', 401));
+    }
+
+    token = match[1];
+  } else if (typeof req.cookies?.jwt === 'string') {
     token = req.cookies.jwt;
   }
 
-  if (!token) {
+  if (!token || token.length > 8192) {
     return next(new AppError('You are not logged in!', 401));
   }
 
-  const decoded = await jwtVerifyPromisified(
-    token,
-    process.env.JWT_SECRET as string,
-  );
+  const secret = getJWTSecret();
+
+  let decoded: JwtPayload;
+
+  try {
+    decoded = await jwtVerifyPromisified(token, secret);
+  } catch {
+    return next(
+      new AppError(
+        'Invalid or expired login session. Please log in again.',
+        401,
+      ),
+    );
+  }
+
+  if (
+    decoded.type !== 'website-user' ||
+    typeof decoded.id !== 'string' ||
+    !isValidObjectId(decoded.id) ||
+    typeof decoded.iat !== 'number' ||
+    typeof decoded.exp !== 'number'
+  ) {
+    return next(new AppError('Invalid authentication token', 401));
+  }
 
   const currentUser = await User.findById(decoded.id);
 
@@ -166,7 +333,7 @@ export const protect = catchAsync<'auth'>(async (req, res, next) => {
     return next(new AppError('User no longer exists', 401));
   }
 
-  if (currentUser.changedPasswordAfter(decoded.iat as number)) {
+  if (currentUser.changedPasswordAfter(decoded.iat)) {
     return next(new AppError('Password changed. Login again.', 401));
   }
 
@@ -174,25 +341,55 @@ export const protect = catchAsync<'auth'>(async (req, res, next) => {
 
   res.locals.user = currentUser;
 
+  res.set('Cache-Control', 'no-store');
+
   next();
 });
 
+// ======================================================
+// ROLE-BASED AUTHORIZATION
+// ======================================================
+
 export const restrictTo = (...roles: Array<'admin' | 'developer' | 'member'>) =>
-  catchAsync<'auth'>(async (req, res, next) => {
-    if (!roles.includes(req.user.role)) {
+  catchAsync<'auth'>(async (req, _res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
       return next(new AppError('You do not have permission', 403));
     }
 
     next();
   });
 
-export const forgotPassword = catchAsync(async (req, res, next) => {
+// ======================================================
+// GENERIC PASSWORD RECOVERY RESPONSE
+// ======================================================
+
+const sendRecoveryResponse = (res: Response) => {
+  res.status(200).json({
+    status: 'success',
+
+    message:
+      'If an eligible account exists, a password reset link will be sent to its email address.',
+  });
+};
+
+// ======================================================
+// PASSWORD RECOVERY
+// ======================================================
+
+export const forgotPassword = catchAsync(async (req, res) => {
+  const email = normalizeEmail(req.body.email);
+
+  if (!email) {
+    return sendRecoveryResponse(res);
+  }
+
   const user = await User.findOne({
-    email: req.body.email,
+    email,
+    role: 'member',
   });
 
   if (!user) {
-    return next(new AppError('No user with that email', 404));
+    return sendRecoveryResponse(res);
   }
 
   const resetToken = user.createPasswordResetToken();
@@ -206,56 +403,69 @@ export const forgotPassword = catchAsync(async (req, res, next) => {
 
     await sendMail({
       to: user.email,
-      subject: 'PASSWORD RESET',
+
+      subject: 'Password Reset',
 
       html: `
-      <p>
-      <a href="${resetURL}">
-      Reset Password
-      </a>
-      </p>
-      `,
-    });
-
-    res.status(200).json({
-      status: 'success',
-
-      message: 'Token sent to email',
+          <h2>Password Reset</h2>
+          <p>You requested a password reset.</p>
+          <p>
+            <a href="${resetURL}">
+              Reset Password
+            </a>
+          </p>
+          <p>This link expires in 10 minutes.</p>
+          <p>If you did not request this,
+          please ignore this email.</p>
+        `,
     });
   } catch {
-    user.passwordResetToken = undefined;
+    await User.updateOne(
+      {
+        _id: user.id,
 
-    user.passwordResetExpires = undefined;
+        passwordResetToken: crypto
+          .createHash('sha256')
+          .update(resetToken)
+          .digest('hex'),
+      },
+      {
+        $unset: {
+          passwordResetToken: 1,
+          passwordResetExpires: 1,
+        },
+      },
+    );
 
-    await user.save({
-      validateBeforeSave: false,
-    });
-
-    return next(new AppError('Email failed', 500));
+    console.error('Password recovery email failed');
   }
+
+  sendRecoveryResponse(res);
 });
 
-export const adminForgotPassword = catchAsync(async (req, res, next) => {
-  const adminEmail = 'ajangbileheritage007@gmail.com';
+// ======================================================
+// ADMIN PASSWORD RECOVERY
+// ======================================================
 
-  if (req.body.email.toLowerCase() !== adminEmail) {
-    return next(
-      new AppError('Please enter the authorized admin email address', 403),
-    );
+export const adminForgotPassword = catchAsync(async (req, res) => {
+  const email = normalizeEmail(req.body.email);
+
+  const adminEmail = normalizeEmail(process.env.ADMIN_RESET_EMAIL);
+
+  if (!email || !adminEmail || email !== adminEmail) {
+    return sendRecoveryResponse(res);
   }
 
   const user = await User.findOne({
     email: adminEmail,
+
+    role: {
+      $in: ['admin', 'developer'],
+    },
   });
 
   if (!user) {
-    return next(new AppError('No admin account found with that email', 404));
-  }
-
-  if (user.role !== 'admin' && user.role !== 'developer') {
-    return next(
-      new AppError('This email does not belong to an admin account', 403),
-    );
+    return sendRecoveryResponse(res);
   }
 
   const resetToken = user.createPasswordResetToken();
@@ -268,43 +478,74 @@ export const adminForgotPassword = catchAsync(async (req, res, next) => {
     const resetURL = `${process.env.FRONTEND_URL}/admin-reset-password/${resetToken}`;
 
     await sendMail({
-      from: 'adeyinkaroqeeb@gmail.com',
       to: user.email,
-      subject: 'Admin Password Reset',
-      text: 'Reset your admin password',
-      html: `
-        <h2>Admin Password Reset</h2>
-        <p>You requested a password reset for your Ajangbile admin account.</p>
-        <p>
-          <a href="${resetURL}">
-            Reset Admin Password
-          </a>
-        </p>
-        <p>If you did not request this, you can ignore this email.</p>
-      `,
-    });
 
-    res.status(200).json({
-      status: 'success',
-      message: 'Password reset link sent to your admin email',
+      subject: 'Admin Password Reset',
+
+      text: 'Reset your admin password',
+
+      html: `
+          <h2>Admin Password Reset</h2>
+          <p>You requested a password reset
+          for your Ajangbile admin account.</p>
+          <p>
+            <a href="${resetURL}">
+              Reset Admin Password
+            </a>
+          </p>
+          <p>This link expires in 10 minutes.</p>
+          <p>If you did not request this,
+          please ignore this email.</p>
+        `,
     });
   } catch {
-    user.passwordResetToken = undefined;
-    user.passwordResetExpires = undefined;
+    await User.updateOne(
+      {
+        _id: user.id,
 
-    await user.save({
-      validateBeforeSave: false,
-    });
+        passwordResetToken: crypto
+          .createHash('sha256')
+          .update(resetToken)
+          .digest('hex'),
+      },
+      {
+        $unset: {
+          passwordResetToken: 1,
+          passwordResetExpires: 1,
+        },
+      },
+    );
 
-    return next(new AppError('Unable to send password reset email', 500));
+    console.error('Admin password recovery email failed');
   }
+
+  sendRecoveryResponse(res);
 });
 
+// ======================================================
+// RESET PASSWORD
+// ======================================================
+
 export const resetPassword = catchAsync(async (req, res, next) => {
-  const hashedToken = crypto
-    .createHash('sha256')
-    .update(req.params.token)
-    .digest('hex');
+  const token = req.params.token;
+
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
+    return next(new AppError('Token invalid or expired', 400));
+  }
+
+  if (
+    !isValidNewPassword(req.body.password) ||
+    req.body.password !== req.body.passwordConfirm
+  ) {
+    return next(
+      new AppError(
+        'Provide matching passwords of at least 8 characters and no more than 72 bytes.',
+        400,
+      ),
+    );
+  }
+
+  const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
 
   const user = await User.findOne({
     passwordResetToken: hashedToken,
@@ -312,7 +553,7 @@ export const resetPassword = catchAsync(async (req, res, next) => {
     passwordResetExpires: {
       $gt: Date.now(),
     },
-  });
+  }).select('+passwordResetToken +passwordResetExpires');
 
   if (!user) {
     return next(new AppError('Token invalid or expired', 400));
@@ -331,27 +572,48 @@ export const resetPassword = catchAsync(async (req, res, next) => {
   createSendToken(user, 200, req, res);
 });
 
+// ======================================================
+// CHANGE CURRENT PASSWORD
+// ======================================================
+
 export const updatePassword = catchAsync<'auth'>(async (req, res, next) => {
-  const user = await User.findById(req.user.id).select('+password');
-
-  if (user) {
-    if (
-      !(await user.correctPassword(req.body.passwordCurrent, user.password))
-    ) {
-      return next(new AppError('Current password wrong', 401));
-    }
-
-    user.password = req.body.password;
-
-    user.passwordResetToken = undefined;
-    user.passwordResetExpires = undefined;
-
-    user.passwordConfirm = req.body.passwordConfirm;
-
-    await user.save();
-
-    createSendToken(user, 200, req, res);
-  } else {
-    next(new AppError('User not found', 500));
+  if (!isValidLoginPassword(req.body.passwordCurrent)) {
+    return next(new AppError('Please provide your current password', 400));
   }
+
+  if (
+    !isValidNewPassword(req.body.password) ||
+    req.body.password !== req.body.passwordConfirm
+  ) {
+    return next(
+      new AppError(
+        'Provide matching passwords of at least 8 characters and no more than 72 bytes.',
+        400,
+      ),
+    );
+  }
+
+  const user = await User.findById(req.user.id).select(
+    '+password +passwordResetToken +passwordResetExpires',
+  );
+
+  if (!user) {
+    return next(new AppError('User not found', 404));
+  }
+
+  if (!(await user.correctPassword(req.body.passwordCurrent, user.password))) {
+    return next(new AppError('Current password wrong', 401));
+  }
+
+  user.password = req.body.password;
+
+  user.passwordConfirm = req.body.passwordConfirm;
+
+  user.passwordResetToken = undefined;
+
+  user.passwordResetExpires = undefined;
+
+  await user.save();
+
+  createSendToken(user, 200, req, res);
 });

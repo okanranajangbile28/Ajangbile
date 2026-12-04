@@ -2,12 +2,19 @@ import { Suspense, lazy } from "react";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 
 import { Loading } from "../components/global_components";
-import { HomePage, Privacy, TermsAndCondition } from "../pages";
+import HomePage from "../pages/HomePage";
 
-import AdminDashboard from "../pages/AdminDashboard";
-import AdminProductsPage from "../pages/AdminProductsPage";
-import AdminOrdersPage from "../pages/AdminOrdersPage";
-import AdminLogin from "../pages/AdminLogin";
+const Privacy = lazy(() => import("../pages/Privacy"));
+
+const TermsAndCondition = lazy(() => import("../pages/TermsAndCondition"));
+
+const AdminDashboard = lazy(() => import("../pages/AdminDashboard"));
+
+const AdminProductsPage = lazy(() => import("../pages/AdminProductsPage"));
+
+const AdminOrdersPage = lazy(() => import("../pages/AdminOrdersPage"));
+
+const AdminLogin = lazy(() => import("../pages/AdminLogin"));
 
 import UserRoutes from "../features/userFeature/user/UserRoutes";
 import AdminRoutes from "../features/adminFeature/admin/AdminRoutes";
@@ -16,8 +23,9 @@ import ScrollToTop from "../components/global_components/ScrollToTop";
 
 import FAQ from "../components/home/FAQ";
 
-import AdminForgotPassword from "../pages/AdminForgotPassword";
-import AdminResetPassword from "../pages/AdminResetPassword";
+const AdminForgotPassword = lazy(() => import("../pages/AdminForgotPassword"));
+
+const AdminResetPassword = lazy(() => import("../pages/AdminResetPassword"));
 
 // ======================================================
 // PUBLIC PAGES
@@ -36,6 +44,9 @@ const CreateProductPage = lazy(() => import("../pages/CreateProductPage"));
 
 const IfaPage = lazy(() => import("../pages/IfaPage"));
 const OgboniPage = lazy(() => import("../pages/OgboniPage"));
+const OgboniMembershipCheck = lazy(
+  () => import("../pages/OgboniMembershipCheck"),
+);
 const TourismPage = lazy(() => import("../pages/TourismPage"));
 const ConsultationPage = lazy(() => import("../pages/ConsultationPage"));
 
@@ -219,6 +230,11 @@ const App = () => {
             <Route path="/ifa" element={<IfaPage />} />
 
             <Route path="/ogboni" element={<OgboniPage />} />
+
+            <Route
+              path="/ogboni-membership-check"
+              element={<OgboniMembershipCheck />}
+            />
 
             <Route path="/tourism" element={<TourismPage />} />
 

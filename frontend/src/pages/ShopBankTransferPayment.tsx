@@ -10,12 +10,19 @@ import {
 } from "lucide-react";
 import axios, { AxiosError } from "axios";
 
-import PhoneInput from "react-phone-input-2";
+import PhoneInputModule from "react-phone-input-2";
 import "react-phone-input-2/lib/style.css";
 
 import { useAppDispatch, useAppSelector } from "../App/hooks";
 import { countCartTotal, clearCart } from "../features/cartFeature/cartSlice";
 import { priceFormat } from "../utils/constants";
+
+const PhoneInput =
+  (
+    PhoneInputModule as unknown as {
+      default?: typeof PhoneInputModule;
+    }
+  ).default ?? PhoneInputModule;
 
 // ======================================================
 // TYPES

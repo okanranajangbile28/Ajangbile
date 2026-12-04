@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 
 import {
   createOgboniBlog,
@@ -9,49 +10,94 @@ import {
   deleteOgboniBlog,
   featuredOgboniBlogs,
   searchOgboniBlogs,
+  getAdminOgboniBlogs,
 } from '../controllers/ogboniBlogController';
 
 import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
 
+import { protect, restrictTo } from '../controllers/authControllers';
+
 const router = express.Router();
+
+// =====================================================
+// ADMIN WRITE RATE LIMIT
+// =====================================================
+
+const adminWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'fail',
+    message: 'Too many requests. Please try again later.',
+  },
+});
 
 // =====================================================
 // PUBLIC ROUTES
 // =====================================================
 
-// All published Ogboni blogs
 router.get('/', getOgboniBlogs);
 
-// Featured Ogboni blogs
 router.get('/featured', featuredOgboniBlogs);
 
-// Search Ogboni blogs
 router.get('/search', searchOgboniBlogs);
 
 // =====================================================
-// ADMIN ROUTES
+// PROTECTED ADMIN ROUTES
 // =====================================================
 
-// Get one Ogboni blog by MongoDB ID
-// IMPORTANT: Must come before /:slug
-router.get('/admin/:id', getOgboniBlogById);
+// Retrieve all published and unpublished articles
+router.get(
+  '/admin',
+  protect,
+  restrictTo('admin', 'developer'),
+  getAdminOgboniBlogs,
+);
 
-// Create Ogboni blog
-router.post('/', uploadPhoto(), cloudUpload('ogboni-blog'), createOgboniBlog);
+// Retrieve individual article by MongoDB ID
+router.get(
+  '/admin/:id',
+  protect,
+  restrictTo('admin', 'developer'),
+  getOgboniBlogById,
+);
 
-// Update Ogboni blog
+// Create article
+router.post(
+  '/',
+  protect,
+  restrictTo('admin', 'developer'),
+  adminWriteLimiter,
+  uploadPhoto(),
+  cloudUpload('ogboni-blog'),
+  createOgboniBlog,
+);
+
+// Update article
 router.patch(
   '/:id',
+  protect,
+  restrictTo('admin', 'developer'),
+  adminWriteLimiter,
   uploadPhoto(),
   cloudUpload('ogboni-blog'),
   updateOgboniBlog,
 );
 
-// Delete Ogboni blog
-router.delete('/:id', deleteOgboniBlog);
+// Delete article
+router.delete(
+  '/:id',
+  protect,
+  restrictTo('admin', 'developer'),
+  adminWriteLimiter,
+  deleteOgboniBlog,
+);
 
 // =====================================================
-// PUBLIC BLOG DETAILS
+// PUBLIC ARTICLE DETAILS
+// MUST REMAIN AFTER THE ADMIN ROUTES
 // =====================================================
 
 router.get('/:slug', getOgboniBlog);

@@ -10,9 +10,12 @@ import cookieParser from 'cookie-parser';
 import session from 'express-session';
 import compression from 'compression';
 import cors from 'cors';
+import rateLimit from 'express-rate-limit';
 
 import AppError from './utils/appError';
 import globalErrorHandler from './controllers/errorController';
+
+import { protect, restrictTo } from './controllers/authControllers';
 
 import productRouter from './routes/productRoutes';
 import userRouter from './routes/userRoutes';
@@ -27,6 +30,7 @@ import contactRouter from './routes/contactRoutes';
 import paymentRoutes from './routes/paymentRoutes';
 import consultationPaymentRoutes from './routes/consultationPaymentRoutes';
 import pricingRoutes from './routes/pricingRoutes';
+import analyticsRouter from './routes/analyticsRoutes';
 
 import adminConsultationRoutes from './routes/adminConsultationRoutes';
 import adminInitiationPaymentRoutes from './routes/adminInitiationPaymentRoutes';
@@ -34,7 +38,31 @@ import adminInitiationPaymentRoutes from './routes/adminInitiationPaymentRoutes'
 import announcementRouter from './routes/announcementRoutes';
 import soroRouter from './routes/soroRoutes';
 import ilediOgboniPostRouter from './routes/ilediOgboniPostRoutes';
-console.log('Ogboni router imported');
+
+// ======================================================
+// START EXPRESS APP
+// ======================================================
+
+const app = express();
+
+const isProduction = process.env.NODE_ENV === 'production';
+
+app.disable('x-powered-by');
+
+// Render reverse proxy configuration
+if (isProduction) {
+  app.set('trust proxy', 1);
+}
+
+// ======================================================
+// SESSION SECRET VALIDATION
+// ======================================================
+
+const sessionSecret = process.env.SESSION_SECRET;
+
+if (!sessionSecret || sessionSecret.length < 32) {
+  throw new Error('SESSION_SECRET is missing or insufficiently secure.');
+}
 
 // ======================================================
 // DOMPURIFY
@@ -44,50 +72,79 @@ const window = new JSDOM('').window;
 const DOMPurify = createDOMPurify(window);
 
 // ======================================================
-// START EXPRESS APP
+// SECURITY HEADERS
 // ======================================================
 
-const app = express();
+app.use(helmet());
 
 // ======================================================
 // CORS
 // ======================================================
 
+const allowedOrigins = [
+  'https://ajangbileheritage.com',
+  'https://www.ajangbileheritage.com',
+  'https://ajangbile-frontend.onrender.com',
+];
+
+if (!isProduction) {
+  allowedOrigins.push('http://localhost:5173');
+}
+
 app.use(
   cors({
-    origin: [
-      'https://ajangbileheritage.com',
-      'https://www.ajangbileheritage.com',
-      'https://ajangbile-frontend.onrender.com',
-      'http://localhost:5173',
-    ],
+    origin: allowedOrigins,
 
-    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
 
     credentials: true,
   }),
 );
 
-app.options('*', cors());
-
 // ======================================================
-// SESSION
+// DEVELOPMENT LOGGER
 // ======================================================
 
-app.use(
-  session({
-    secret: 'keyboard time',
-    resave: false,
-    saveUninitialized: false,
+if (!isProduction) {
+  app.use(morgan('dev'));
+}
 
-    cookie: {
-      secure: false,
-      httpOnly: true,
-      sameSite: 'lax',
-      maxAge: 360000,
-    },
-  }),
-);
+// ======================================================
+// PAYMENT WEBHOOK PATHS
+// ======================================================
+
+const webhookPaths = new Set([
+  '/api/order/stripe/webhook',
+  '/api/payments/stripe/webhook',
+  '/api/consultations/stripe/webhook',
+  '/api/order/paystack/webhook',
+]);
+
+const isWebhookRequest = (requestPath: string) =>
+  webhookPaths.has(requestPath.toLowerCase().replace(/\/+$/, ''));
+
+// ======================================================
+// API RATE LIMITING
+// ======================================================
+
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+
+  limit: 500,
+
+  standardHeaders: true,
+
+  legacyHeaders: false,
+
+  skip: (req) => isWebhookRequest(req.originalUrl.split('?')[0]),
+
+  message: {
+    status: 'fail',
+    message: 'Too many requests. Please try again later.',
+  },
+});
+
+app.use('/api', apiLimiter);
 
 // ======================================================
 // STATIC FILES
@@ -100,52 +157,25 @@ app.use(
 );
 
 // ======================================================
-// SECURITY HEADERS
+// COMPRESSION
 // ======================================================
 
-app.use(helmet());
+app.use(compression());
 
 // ======================================================
-// DEVELOPMENT LOGGER
+// PAYMENT WEBHOOK RAW BODY
 // ======================================================
 
-if (process.env.NODE_ENV === 'development') {
-  app.use(morgan('dev'));
-}
+app.use((req, res, next) => {
+  if (isWebhookRequest(req.path)) {
+    return express.raw({
+      type: 'application/json',
+      limit: '1mb',
+    })(req, res, next);
+  }
 
-// ======================================================
-// STRIPE WEBHOOK
-//
-// IMPORTANT:
-// Stripe requires the ORIGINAL RAW request body
-// to verify the webhook signature.
-//
-// These MUST come BEFORE express.json().
-// ======================================================
-
-// SHOP STRIPE WEBHOOK
-app.use(
-  '/api/order/stripe/webhook',
-  express.raw({
-    type: 'application/json',
-  }),
-);
-
-// MEMBERSHIP INITIATION STRIPE WEBHOOK
-app.use(
-  '/api/payments/stripe/webhook',
-  express.raw({
-    type: 'application/json',
-  }),
-);
-
-// CONSULTATION STRIPE WEBHOOK
-app.use(
-  '/api/consultations/stripe/webhook',
-  express.raw({
-    type: 'application/json',
-  }),
-);
+  next();
+});
 
 // ======================================================
 // BODY PARSERS
@@ -161,6 +191,7 @@ app.use(
   express.urlencoded({
     extended: true,
     limit: '10kb',
+    parameterLimit: 100,
   }),
 );
 
@@ -171,35 +202,95 @@ app.use(
 app.use(cookieParser());
 
 // ======================================================
+// SESSION CONFIGURATION
+// ======================================================
+
+const sessionMiddleware = session({
+  name: 'ajangbile.sid',
+
+  secret: sessionSecret,
+
+  resave: false,
+
+  saveUninitialized: false,
+
+  cookie: {
+    secure: isProduction,
+    httpOnly: true,
+    sameSite: 'lax',
+    maxAge: 360000,
+  },
+});
+
+app.use((req, res, next) => {
+  if (isWebhookRequest(req.path)) {
+    return next();
+  }
+
+  return sessionMiddleware(req, res, next);
+});
+
+// ======================================================
 // PREVENT MONGO INJECTION
 // ======================================================
 
-app.use(mongoSanitize());
+const mongoSanitizeMiddleware = mongoSanitize();
+
+app.use((req, res, next) => {
+  if (isWebhookRequest(req.path)) {
+    return next();
+  }
+
+  return mongoSanitizeMiddleware(req, res, next);
+});
 
 // ======================================================
 // PREVENT HTTP PARAMETER POLLUTION
 // ======================================================
 
-app.use(
-  hpp({
-    whitelist: [],
-  }),
-);
+const hppMiddleware = hpp({
+  whitelist: [],
+});
 
-// ======================================================
-// COMPRESSION
-// ======================================================
+app.use((req, res, next) => {
+  if (isWebhookRequest(req.path)) {
+    return next();
+  }
 
-app.use(compression());
+  return hppMiddleware(req, res, next);
+});
 
 // ======================================================
 // SANITIZE HTML INPUT
 // ======================================================
 
+const protectedInputFields = new Set([
+  'password',
+  'passwordconfirm',
+  'passwordcurrent',
+  'currentpassword',
+  'newpassword',
+  'confirmpassword',
+  'token',
+  'resettoken',
+  'accesstoken',
+  'refreshtoken',
+  'secret',
+  'code',
+  'otp',
+]);
+
 app.use((req, res, next) => {
+  if (isWebhookRequest(req.path) || Buffer.isBuffer(req.body)) {
+    return next();
+  }
+
   if (req.body && typeof req.body === 'object') {
     Object.keys(req.body).forEach((key) => {
-      if (typeof req.body[key] === 'string') {
+      if (
+        typeof req.body[key] === 'string' &&
+        !protectedInputFields.has(key.toLowerCase())
+      ) {
         req.body[key] = DOMPurify.sanitize(req.body[key]);
       }
     });
@@ -222,40 +313,61 @@ app.use((req, res, next) => {
 // ======================================================
 
 app.get('/', (_req, res) => {
-  console.log('Root route hit');
-
   res.status(200).send('Backend server is running successfully!');
 });
 
 // ======================================================
-// ROUTES
+// PRODUCTS
 // ======================================================
 
-// Products
 app.use('/api/products', productRouter);
 
-// Users / Authentication
+// ======================================================
+// USERS / AUTHENTICATION
+// ======================================================
+
 app.use('/api/user', userRouter);
 
-// Blog
+// ======================================================
+// BLOG
+// ======================================================
+
 app.use('/api/blogs', blogRouter);
 
-// Orders / Stripe / PayPal / Paystack
+// ======================================================
+// ORDERS / STRIPE / PAYPAL / PAYSTACK
+// ======================================================
+
 app.use('/api/order', orderRouter);
 
-// Ogboni
-app.use('/api/ogboni', ogboniRouter);
+// ======================================================
+// ILEDI OGBONI POSTS
+// ======================================================
 
-// Iledi Ogboni Post
 app.use('/api/ogboni/posts', ilediOgboniPostRouter);
 
-// Contact
+// ======================================================
+// OGBONI
+// ======================================================
+
+app.use('/api/ogboni', ogboniRouter);
+
+// ======================================================
+// CONTACT
+// ======================================================
+
 app.use('/api/contact', contactRouter);
 
-// Membership Applications
+// ======================================================
+// MEMBERSHIP APPLICATIONS
+// ======================================================
+
 app.use('/api/membership-applications', membershipApplicationRouter);
 
-// Announcements
+// ======================================================
+// ANNOUNCEMENTS
+// ======================================================
+
 app.use('/api/announcements', announcementRouter);
 
 // ======================================================
@@ -277,25 +389,25 @@ app.use('/api/consultations', consultationPaymentRoutes);
 app.use('/api/pricing', pricingRoutes);
 
 // ======================================================
+// WEBSITE ANALYTICS
+// ======================================================
+
+app.use('/api/analytics', analyticsRouter);
+
+// ======================================================
 // ADMIN CONSULTATIONS
-//
-// Protected inside adminConsultationRoutes.ts
-// Only admin and developer can access these routes.
 // ======================================================
 
 app.use('/api/admin/consultations', adminConsultationRoutes);
 
 // ======================================================
 // ADMIN INITIATION PAYMENTS
-//
-// Protected inside adminInitiationPaymentRoutes.ts
-// Only admin and developer can access these routes.
 // ======================================================
 
 app.use('/api/admin/initiation-payments', adminInitiationPaymentRoutes);
 
 // ======================================================
-// SORO RSS
+// SORO RSS — ADMIN AND DEVELOPER ONLY
 // ======================================================
 
 app.use('/api/soro', soroRouter);

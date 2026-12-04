@@ -51,6 +51,21 @@ interface ConsultationsResponse {
   consultations: Consultation[];
 }
 
+const getAdminAuthConfig = () => {
+  const token = localStorage.getItem("token");
+
+  if (!token) {
+    throw new Error("Administrator login required.");
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    withCredentials: true,
+  };
+};
+
 const Consultations = () => {
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,9 +85,7 @@ const Consultations = () => {
 
       const response = await axios.get<ConsultationsResponse>(
         `${serverUrl}/api/admin/consultations`,
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
       if (response.data.success) {
@@ -111,9 +124,7 @@ const Consultations = () => {
       await axios.patch(
         `${serverUrl}/api/admin/consultations/${id}/paid`,
         {},
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
       await fetchConsultations();
@@ -144,9 +155,7 @@ const Consultations = () => {
       await axios.patch(
         `${serverUrl}/api/admin/consultations/${id}/reject`,
         {},
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
       await fetchConsultations();

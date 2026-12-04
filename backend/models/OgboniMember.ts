@@ -1,4 +1,14 @@
 import mongoose from 'mongoose';
+import validator from 'validator';
+
+// Remove sensitive information from API responses
+const removeSensitiveFields = (_doc: unknown, ret: Record<string, any>) => {
+  delete ret.password;
+  delete ret.passwordResetToken;
+  delete ret.passwordResetExpires;
+
+  return ret;
+};
 
 const ogboniMemberSchema = new mongoose.Schema(
   {
@@ -15,11 +25,14 @@ const ogboniMemberSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
+
+      validate: [validator.isEmail, 'Please provide a valid email address'],
     },
 
     password: {
       type: String,
       required: true,
+      select: false,
     },
 
     // Profile Photo (Cloudinary URL)
@@ -88,19 +101,48 @@ const ogboniMemberSchema = new mongoose.Schema(
       default: false,
     },
 
+    rejectedAt: {
+      type: Date,
+      default: null,
+    },
+
+    rejectedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+
     // Password Reset
     passwordResetToken: {
       type: String,
       default: null,
+      select: false,
     },
 
     passwordResetExpires: {
       type: Date,
       default: null,
+      select: false,
+    },
+
+    // Used to invalidate old authentication tokens
+    // following a password change
+    passwordChangedAt: {
+      type: Date,
+      default: null,
     },
   },
+
   {
     timestamps: true,
+
+    toJSON: {
+      transform: removeSensitiveFields,
+    },
+
+    toObject: {
+      transform: removeSensitiveFields,
+    },
   },
 );
 

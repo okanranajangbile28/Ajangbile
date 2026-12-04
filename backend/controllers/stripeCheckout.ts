@@ -387,19 +387,25 @@ const processCompletedCheckout = async (
   // BUILD ORDER ITEMS FROM DATABASE PRODUCTS
   // ====================================================
 
+  // ====================================================
+  // BUILD ORDER ITEMS FROM DATABASE PRODUCTS
+  // ====================================================
+
   for (const item of lineItems.data) {
     if (!item.price || !item.price.product) {
-      continue;
+      throw new Error('Stripe line item is missing product information.');
     }
 
     const stripeProduct = item.price.product;
 
     if (typeof stripeProduct === 'string') {
-      continue;
+      throw new Error(
+        `Stripe product details were not expanded for line item ${item.id}.`,
+      );
     }
 
     if ('deleted' in stripeProduct && stripeProduct.deleted) {
-      continue;
+      throw new Error(`Stripe product ${stripeProduct.id} has been deleted.`);
     }
 
     const product = stripeProduct as Stripe.Product;
@@ -407,12 +413,9 @@ const processCompletedCheckout = async (
     const productID = product.metadata?.productID;
 
     if (!productID) {
-      console.error(
-        '❌ Stripe product does not contain MongoDB productID:',
-        product.id,
+      throw new Error(
+        `Stripe product ${product.id} does not contain MongoDB productID.`,
       );
-
-      continue;
     }
 
     // ==================================================
@@ -422,9 +425,7 @@ const processCompletedCheckout = async (
     const databaseProduct = await Product.findById(productID);
 
     if (!databaseProduct) {
-      console.error('❌ MongoDB product not found:', productID);
-
-      continue;
+      throw new Error(`MongoDB product not found: ${productID}`);
     }
 
     // ==================================================
@@ -449,9 +450,7 @@ const processCompletedCheckout = async (
   // ====================================================
 
   if (!orderItems.length) {
-    console.error('❌ No valid products found for Stripe order.');
-
-    return;
+    throw new Error('No valid products found for Stripe order.');
   }
 
   // ====================================================
@@ -507,60 +506,51 @@ const processCompletedCheckout = async (
     order = await Order.create({
       shippingInfo: {
         firstName,
-
         lastName,
-
         email,
-
         phoneNumber: phone,
-
         address: address?.line1 || 'Stripe Checkout',
-
         city,
-
         state,
-
         postCode: postalCode,
-
         country,
-
         countryCode: country,
-
         shippingFee: 0,
-
         shippingMethod: 'Stripe Checkout',
       },
-
       orderItems,
-
       paymentInfo: {
         reference: session.id,
-
         gateway: 'stripe',
-
         channel: 'card',
-
         status: 'paid',
       },
-
       paidAt: new Date(),
-
       taxPrice: 0,
-
       total_items: totalItems,
-
       subtotal,
-
       total_amount: totalAmount,
-
       orderStatus: 'pending',
     });
   } catch (error) {
-    console.error('❌ Failed to save Stripe order:');
+    const mongoError = error as { code?: number };
 
-    console.error(error);
+    if (mongoError.code === 11000) {
+      const existingOrder = await Order.findOne({
+        'paymentInfo.reference': session.id,
+      });
 
-    return;
+      if (existingOrder) {
+        console.log(
+          'Stripe webhook duplicate ignored; order already exists:',
+          session.id,
+        );
+        return;
+      }
+    }
+
+    console.error('❌ Failed to save Stripe order:', error);
+    throw error;
   }
 
   // ====================================================
@@ -652,7 +642,7 @@ export const webhookCheckout = async (req: any, res: any) => {
   }
 
   // ====================================================
-  // VERIFY STRIPE WEBHOOK
+  // VERIFY STRIPE WEBHOOK SIGNATURE
   // ====================================================
 
   let event: Stripe.Event;
@@ -661,7 +651,6 @@ export const webhookCheckout = async (req: any, res: any) => {
     event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
   } catch (error) {
     console.error('❌ Stripe webhook signature verification failed.');
-
     console.error(error);
 
     return res.status(400).json({
@@ -673,27 +662,30 @@ export const webhookCheckout = async (req: any, res: any) => {
   console.log(`🔔 Stripe event received: ${event.type}`);
 
   // ====================================================
-  // IMPORTANT:
-  // ACKNOWLEDGE STRIPE IMMEDIATELY
-  // ====================================================
-
-  res.status(200).json({
-    status: 'success',
-    received: true,
-  });
-
-  // ====================================================
-  // PROCESS CHECKOUT AFTER ACKNOWLEDGING STRIPE
+  // PROCESS COMPLETED CHECKOUT BEFORE ACKNOWLEDGMENT
   // ====================================================
 
   if (event.type === 'checkout.session.completed') {
     const session = event.data.object as Stripe.Checkout.Session;
 
-    void processCompletedCheckout(session).catch((error) => {
-      console.error('❌ Background Stripe checkout processing failed:');
+    try {
+      await processCompletedCheckout(session);
 
+      console.log('✅ Stripe checkout processing completed:', session.id);
+
+      return res.status(200).json({
+        status: 'success',
+        received: true,
+      });
+    } catch (error) {
+      console.error('❌ Stripe checkout processing failed:');
       console.error(error);
-    });
+
+      return res.status(500).json({
+        status: 'error',
+        message: 'Order processing failed. Stripe should retry the webhook.',
+      });
+    }
   }
 
   // ====================================================
@@ -703,6 +695,15 @@ export const webhookCheckout = async (req: any, res: any) => {
   if (event.type === 'payment_intent.payment_failed') {
     console.log('❌ Stripe payment failed.');
   }
+
+  // ====================================================
+  // ACKNOWLEDGE OTHER VERIFIED EVENTS
+  // ====================================================
+
+  return res.status(200).json({
+    status: 'success',
+    received: true,
+  });
 };
 
 // ======================================================

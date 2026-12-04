@@ -21,6 +21,7 @@ import InitiationPayments from "./InitiationPayments";
 import AllPricing from "./AllPricing";
 
 import EmailCenter from "./EmailCenter";
+import Analytics from "./Analytics.tsx";
 import Announcements from "./Announcements";
 import Settings from "./Settings";
 import BlogCMS from "./BlogCMS";
@@ -76,6 +77,9 @@ const AdminDashboard = () => {
 
       case "Ogboni Blog CMS":
         return <OgboniBlogCMS />;
+
+      case "Analytics":
+        return <Analytics />;
 
       case "Email Center":
         return <EmailCenter />;

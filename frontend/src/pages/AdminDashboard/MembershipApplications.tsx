@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import axios from "axios";
 
 interface Application {
   _id: string;
@@ -32,25 +33,14 @@ interface Application {
   declarationAccepted: boolean;
   ndaAccepted: boolean;
 
-  status:
-    | "Payment Pending"
-    | "Pending"
-    | "Interview Scheduled"
-    | "Initiation Scheduled"
-    | "Accepted"
-    | "Rejected"
-    | "Completed"
-    | "Paid";
+  status: string;
 
   applicationFeeStatus?: "Pending" | "Paid";
   applicationFeeAmount?: number;
   applicationFeeReference?: string;
   applicationFeeDate?: string;
-  applicationFeePaymentMethod?: "stripe" | "bank_transfer";
 
-  // ======================================================
-  // APPLICATION FEE - BANK TRANSFER
-  // ======================================================
+  applicationFeePaymentMethod?: "stripe" | "bank_transfer";
 
   applicationFeeBankTransferReceipt?: string;
   applicationFeeBankTransferStatus?: "Pending" | "Verified" | "Rejected";
@@ -62,7 +52,17 @@ interface Application {
   createdAt: string;
 }
 
-const statuses: Application["status"][] = [
+interface ApplicationsResponse {
+  success?: boolean;
+  applications?: Application[];
+}
+
+interface ActionResponse {
+  success?: boolean;
+  message?: string;
+}
+
+const statuses = [
   "Payment Pending",
   "Pending",
   "Interview Scheduled",
@@ -71,737 +71,1395 @@ const statuses: Application["status"][] = [
   "Rejected",
   "Completed",
   "Paid",
-];
+] as const;
+
+type ApplicationStatus = (typeof statuses)[number];
+
+const serverUrl = import.meta.env.VITE_SERVER_URL;
+
+const getAdminAuthConfig = () => {
+  const token = localStorage.getItem("token");
+
+  if (!token) {
+    throw new Error("Administrator login required.");
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    withCredentials: true,
+    timeout: 30000,
+  };
+};
+
+const isValidId = (value: unknown): value is string => {
+  return typeof value === "string" && /^[a-f\d]{24}$/i.test(value);
+};
+
+const displayText = (value: unknown, fallback = "Not Available"): string => {
+  return typeof value === "string" && value.trim() ? value.trim() : fallback;
+};
+
+const normalize = (value: unknown): string => {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+};
+
+const isValidAmount = (amount: unknown): amount is number => {
+  return typeof amount === "number" && Number.isFinite(amount) && amount >= 0;
+};
+
+const formatAmount = (amount: unknown): string => {
+  if (!isValidAmount(amount)) {
+    return "Amount Not Available";
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(amount);
+};
+
+const formatDate = (value: unknown, includeTime = false): string => {
+  if (typeof value !== "string" || !value) {
+    return "Not Available";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Not Available";
+  }
+
+  return includeTime ? date.toLocaleString() : date.toLocaleDateString();
+};
+
+const formatBoolean = (value: unknown): string => {
+  if (value === true) return "Yes";
+  if (value === false) return "No";
+
+  return "Not Available";
+};
+
+const formatAgreement = (value: unknown): string => {
+  if (value === true) return "Accepted";
+  if (value === false) return "Not Accepted";
+
+  return "Not Available";
+};
+
+const safeImageUrl = (value: unknown): string | undefined => {
+  if (typeof value !== "string" || !value || value.length > 2048) {
+    return undefined;
+  }
+
+  try {
+    const url = new URL(value);
+
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "res.cloudinary.com" ||
+      url.username ||
+      url.password ||
+      url.port
+    ) {
+      return undefined;
+    }
+
+    return url.href;
+  } catch {
+    return undefined;
+  }
+};
+
+const getPaymentMethod = (value: unknown): string => {
+  switch (normalize(value)) {
+    case "stripe":
+      return "Stripe";
+
+    case "bank_transfer":
+    case "bank transfer":
+      return "Bank Transfer";
+
+    case "paystack":
+      return "Paystack";
+
+    default:
+      return displayText(value, "Not Selected");
+  }
+};
+
+const isApplicationFeePaid = (application: Application): boolean => {
+  return normalize(application.applicationFeeStatus) === "paid";
+};
+
+const isBankTransfer = (application: Application): boolean => {
+  return (
+    getPaymentMethod(application.applicationFeePaymentMethod) ===
+    "Bank Transfer"
+  );
+};
+
+const canVerifyBankTransfer = (application: Application): boolean => {
+  return (
+    isValidId(application._id) &&
+    isBankTransfer(application) &&
+    normalize(application.applicationFeeStatus) === "pending" &&
+    normalize(application.applicationFeeBankTransferStatus) === "pending" &&
+    !["rejected", "completed"].includes(normalize(application.status)) &&
+    isValidAmount(application.applicationFeeAmount) &&
+    application.applicationFeeAmount > 0 &&
+    Boolean(safeImageUrl(application.applicationFeeBankTransferReceipt))
+  );
+};
+
+const getStatusClass = (value: unknown): string => {
+  switch (normalize(value)) {
+    case "paid":
+    case "verified":
+    case "accepted":
+    case "approved":
+    case "completed":
+      return "bg-green-100 text-green-800";
+
+    case "rejected":
+    case "failed":
+      return "bg-red-100 text-red-800";
+
+    case "pending":
+    case "payment pending":
+      return "bg-orange-100 text-orange-800";
+
+    default:
+      return "bg-gray-100 text-gray-700";
+  }
+};
+
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError(error)) {
+    switch (error.response?.status) {
+      case 400:
+        return "The request was invalid or the application is not eligible for this action.";
+
+      case 401:
+        return "Your administrator session has expired. Please log in again.";
+
+      case 403:
+        return "You do not have permission to perform this action.";
+
+      case 404:
+        return "The application could not be found.";
+
+      case 409:
+        return "The application may have changed. Please refresh before continuing.";
+
+      case 429:
+        return "Too many requests. Please wait before trying again.";
+
+      default:
+        return fallback;
+    }
+  }
+
+  if (
+    error instanceof Error &&
+    error.message === "Administrator login required."
+  ) {
+    return "Administrator login required. Please log in again.";
+  }
+
+  return fallback;
+};
+
+// Prevent manual status changes from bypassing
+// dedicated payment, approval and initiation workflows.
+
+const canManuallySetStatus = (
+  application: Application,
+  nextStatus: ApplicationStatus,
+): boolean => {
+  if (!isValidId(application._id)) {
+    return false;
+  }
+
+  const currentStatus = normalize(application.status);
+
+  if (
+    [
+      "accepted",
+      "approved",
+      "paid",
+      "completed",
+      "rejected",
+      "initiation scheduled",
+    ].includes(currentStatus)
+  ) {
+    return false;
+  }
+
+  if (nextStatus === "Interview Scheduled") {
+    return isApplicationFeePaid(application) && currentStatus === "pending";
+  }
+
+  return false;
+};
+
+interface DetailProps {
+  label: string;
+  value: string;
+}
+
+const Detail = ({ label, value }: DetailProps) => (
+  <p className="break-words whitespace-pre-wrap">
+    <strong>{label}:</strong> {value}
+  </p>
+);
+
+const StatusBadge = ({ value }: { value: unknown }) => (
+  <span
+    className={`inline-block px-3 py-1 rounded-full text-xs font-semibold ${getStatusClass(
+      value,
+    )}`}
+  >
+    {displayText(value)}
+  </span>
+);
+
+interface SafeImageProps {
+  value: unknown;
+  alt: string;
+  className?: string;
+}
+
+const SafeImage = ({ value, alt, className = "" }: SafeImageProps) => {
+  const url = safeImageUrl(value);
+
+  if (!url) {
+    return (
+      <div
+        className={`bg-gray-100 flex items-center justify-center text-gray-500 text-center p-3 ${className}`}
+      >
+        Image Not Available
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={url}
+      alt={alt}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className={className}
+    />
+  );
+};
 
 const MembershipApplications = () => {
   const [applications, setApplications] = useState<Application[]>([]);
+
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [error, setError] = useState("");
 
   const [selected, setSelected] = useState<Application | null>(null);
 
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [processingId, setProcessingId] = useState<string | null>(null);
+
+  const [processingAction, setProcessingAction] = useState<
+    "verify" | "status" | "delete" | null
+  >(null);
+
+  const [notice, setNotice] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  const actionLock = useRef(false);
+  const requestId = useRef(0);
+
+  const activeRequest = useRef<AbortController | null>(null);
 
   // ======================================================
   // FETCH APPLICATIONS
   // ======================================================
 
-  const fetchApplications = async () => {
-    try {
-      setLoading(true);
+  const fetchApplications = useCallback(async () => {
+    activeRequest.current?.abort();
 
-      const response = await fetch(
-        `${import.meta.env.VITE_SERVER_URL}/api/membership-applications`,
+    const controller = new AbortController();
+
+    activeRequest.current = controller;
+
+    const currentRequest = ++requestId.current;
+
+    setLoading(true);
+    setLoadFailed(false);
+    setError("");
+
+    try {
+      const response = await axios.get<ApplicationsResponse>(
+        `${serverUrl}/api/membership-applications`,
         {
-          credentials: "include",
+          ...getAdminAuthConfig(),
+          signal: controller.signal,
+          timeout: 20000,
         },
       );
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        console.error("Fetch applications failed:", data);
-
-        if (response.status === 401) {
-          alert("Your admin session has expired. Please log in again.");
-        } else if (response.status === 403) {
-          alert("You do not have permission to view membership applications.");
-        } else {
-          alert(data.message || "Failed to load membership applications.");
-        }
-
+      if (controller.signal.aborted || currentRequest !== requestId.current) {
         return;
       }
 
-      if (data.success) {
-        const fetchedApplications: Application[] = data.applications || [];
-
-        setApplications(fetchedApplications);
-
-        // ==================================================
-        // KEEP OPEN MODAL IN SYNC WITH FRESH DATA
-        // ==================================================
-
-        setSelected((currentSelected) => {
-          if (!currentSelected) {
-            return null;
-          }
-
-          const updatedApplication = fetchedApplications.find(
-            (application) => application._id === currentSelected._id,
-          );
-
-          return updatedApplication || currentSelected;
-        });
-      } else {
-        alert(data.message || "Failed to load membership applications.");
+      if (
+        response.data?.success !== true ||
+        !Array.isArray(response.data.applications)
+      ) {
+        throw new Error("Invalid application response.");
       }
-    } catch (error) {
-      console.error("Fetch applications error:", error);
 
-      alert("Failed to load membership applications.");
+      const records = response.data.applications;
+
+      if (
+        records.some(
+          (record) =>
+            !record || typeof record !== "object" || !isValidId(record._id),
+        )
+      ) {
+        throw new Error("Invalid application records.");
+      }
+
+      setApplications(records);
+
+      setSelected((currentSelected) => {
+        if (!currentSelected) {
+          return null;
+        }
+
+        return (
+          records.find((record) => record._id === currentSelected._id) || null
+        );
+      });
+    } catch (err: unknown) {
+      if (controller.signal.aborted || currentRequest !== requestId.current) {
+        return;
+      }
+
+      setApplications([]);
+      setSelected(null);
+      setLoadFailed(true);
+
+      setError(
+        getErrorMessage(
+          err,
+          "Unable to load membership applications. Please refresh and try again.",
+        ),
+      );
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted && currentRequest === requestId.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchApplications();
+
+    return () => {
+      requestId.current += 1;
+      activeRequest.current?.abort();
+    };
+  }, [fetchApplications]);
+
+  useEffect(() => {
+    if (!selected) return;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !actionLock.current) {
+        setSelected(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [selected]);
+
+  const refreshApplications = () => {
+    if (actionLock.current || loading || selected) {
+      return;
+    }
+
+    setNotice(null);
+
+    void fetchApplications();
+  };
+
+  const closeModal = () => {
+    if (!actionLock.current) {
+      setSelected(null);
     }
   };
 
-  useEffect(() => {
-    fetchApplications();
-  }, []);
+  // ======================================================
+  // SHARED ADMINISTRATOR ACTION HANDLER
+  // ======================================================
+
+  const performAction = async (
+    id: string,
+    action: "verify" | "status" | "delete",
+    request: () => Promise<void>,
+    successMessage: string,
+  ) => {
+    if (actionLock.current || loading || loadFailed || !isValidId(id)) {
+      return;
+    }
+
+    actionLock.current = true;
+
+    setProcessingId(id);
+    setProcessingAction(action);
+    setNotice(null);
+
+    try {
+      await request();
+
+      if (action === "delete") {
+        setSelected(null);
+      }
+
+      setNotice({
+        type: "success",
+        message: successMessage,
+      });
+    } catch (err: unknown) {
+      setNotice({
+        type: "error",
+        message: getErrorMessage(
+          err,
+          "Unable to confirm the result of this action. The server may already have processed it. Check the refreshed records before retrying.",
+        ),
+      });
+    } finally {
+      try {
+        await fetchApplications();
+      } finally {
+        actionLock.current = false;
+
+        setProcessingId(null);
+        setProcessingAction(null);
+      }
+    }
+  };
 
   // ======================================================
   // VERIFY APPLICATION FEE BANK TRANSFER
   // ======================================================
 
   const verifyBankTransfer = async (id: string) => {
-    const applicationToVerify = applications.find(
-      (application) => application._id === id,
-    );
-
-    const amount = applicationToVerify?.applicationFeeAmount ?? 0;
-
-    const confirmVerification = window.confirm(
-      `Confirm that you have received the $${amount.toFixed(
-        2,
-      )} application fee by bank transfer?`,
-    );
-
-    if (!confirmVerification) return;
-
-    try {
-      setVerifyingId(id);
-
-      const response = await fetch(
-        `${import.meta.env.VITE_SERVER_URL}/api/membership-applications/verify-application-fee-transfer/${id}`,
-        {
-          method: "PATCH",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        if (response.status === 401) {
-          alert("Your admin session has expired. Please log in again.");
-        } else if (response.status === 403) {
-          alert("You do not have permission to verify this payment.");
-        } else {
-          alert(data.message || "Unable to verify bank transfer.");
-        }
-
-        return;
-      }
-
-      alert("Bank transfer verified successfully.");
-
-      await fetchApplications();
-    } catch (error) {
-      console.error("Bank transfer verification error:", error);
-
-      alert("Could not verify bank transfer.");
-    } finally {
-      setVerifyingId(null);
+    if (actionLock.current || loading || loadFailed || !isValidId(id)) {
+      return;
     }
+
+    const application = applications.find((record) => record._id === id);
+
+    if (!application || !canVerifyBankTransfer(application)) {
+      setNotice({
+        type: "error",
+        message:
+          "This bank transfer is not eligible for verification. Check the payment status, recorded amount and receipt.",
+      });
+
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Verify this application fee bank transfer?\n\n` +
+        `Applicant: ${displayText(application.fullName)}\n` +
+        `Email: ${displayText(application.email)}\n` +
+        `Recorded application fee: ${formatAmount(
+          application.applicationFeeAmount,
+        )}\n\n` +
+        `Confirm that you have independently checked the actual funds received in the bank account, including the correct currency and amount.\n\n` +
+        `A submitted receipt alone is not proof that funds have been received.`,
+    );
+
+    if (!confirmed) return;
+
+    await performAction(
+      id,
+      "verify",
+      async () => {
+        const response = await axios.patch<ActionResponse>(
+          `${serverUrl}/api/membership-applications/verify-application-fee-transfer/${id}`,
+          {},
+          getAdminAuthConfig(),
+        );
+
+        if (response.data?.success !== true) {
+          throw new Error("Verification result could not be confirmed.");
+        }
+      },
+      "The server confirmed application fee verification.",
+    );
   };
 
   // ======================================================
   // UPDATE APPLICATION STATUS
   // ======================================================
 
-  const updateStatus = async (id: string, status: Application["status"]) => {
-    try {
-      const response = await fetch(
-        `${import.meta.env.VITE_SERVER_URL}/api/membership-applications/${id}`,
-        {
-          method: "PATCH",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            status,
-          }),
-        },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        if (response.status === 401) {
-          alert("Your admin session has expired. Please log in again.");
-        } else if (response.status === 403) {
-          alert("You do not have permission to update this application.");
-        } else {
-          alert(data.message || "Could not update status.");
-        }
-
-        return;
-      }
-
-      alert("Application status updated.");
-
-      await fetchApplications();
-    } catch (error) {
-      console.error("Update status error:", error);
-
-      alert("Could not update status.");
+  const updateStatus = async (id: string, status: ApplicationStatus) => {
+    if (
+      actionLock.current ||
+      loading ||
+      loadFailed ||
+      !isValidId(id) ||
+      !statuses.includes(status)
+    ) {
+      return;
     }
+
+    const application = applications.find((record) => record._id === id);
+
+    if (!application || application.status === status) {
+      return;
+    }
+
+    if (!canManuallySetStatus(application, status)) {
+      setNotice({
+        type: "error",
+        message:
+          "Use the dedicated payment verification, approval, rejection or initiation management section for this status change.",
+      });
+
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Update application status?\n\n` +
+        `Applicant: ${displayText(application.fullName)}\n` +
+        `Current status: ${displayText(application.status)}\n` +
+        `New status: ${status}`,
+    );
+
+    if (!confirmed) return;
+
+    await performAction(
+      id,
+      "status",
+      async () => {
+        const response = await axios.patch<ActionResponse>(
+          `${serverUrl}/api/membership-applications/${id}`,
+          { status },
+          getAdminAuthConfig(),
+        );
+
+        if (response.data?.success !== true) {
+          throw new Error("Status update could not be confirmed.");
+        }
+      },
+      "Application status updated successfully.",
+    );
   };
 
   // ======================================================
   // DELETE APPLICATION
   // ======================================================
 
+  const canDeleteApplication = (application: Application): boolean => {
+    return (
+      isValidId(application._id) &&
+      normalize(application.applicationFeeStatus) === "pending" &&
+      ["payment pending", "pending", "rejected"].includes(
+        normalize(application.status),
+      ) &&
+      !application.applicationFeeReference &&
+      !application.applicationFeeDate &&
+      !application.applicationFeeBankTransferReceipt &&
+      !application.applicationFeeBankTransferReference &&
+      !application.applicationFeeBankTransferDate &&
+      !["pending", "verified"].includes(
+        normalize(application.applicationFeeBankTransferStatus),
+      )
+    );
+  };
+
   const deleteApplication = async (id: string) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this application?",
+    if (actionLock.current || loading || loadFailed || !isValidId(id)) {
+      return;
+    }
+
+    const application = applications.find((record) => record._id === id);
+
+    if (!application || !canDeleteApplication(application)) {
+      setNotice({
+        type: "error",
+        message:
+          "Deletion is restricted for applications with payment records, submitted receipts or protected membership statuses.",
+      });
+
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Permanently delete this application?\n\n` +
+        `Applicant: ${displayText(application.fullName)}\n` +
+        `Email: ${displayText(application.email)}\n\n` +
+        `This action may not be reversible.`,
     );
 
-    if (!confirmDelete) return;
+    if (!confirmed) return;
 
-    try {
-      const response = await fetch(
-        `${import.meta.env.VITE_SERVER_URL}/api/membership-applications/${id}`,
-        {
-          method: "DELETE",
-          credentials: "include",
-        },
-      );
+    await performAction(
+      id,
+      "delete",
+      async () => {
+        const response = await axios.delete<ActionResponse>(
+          `${serverUrl}/api/membership-applications/${id}`,
+          getAdminAuthConfig(),
+        );
 
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        if (response.status === 401) {
-          alert("Your admin session has expired. Please log in again.");
-        } else if (response.status === 403) {
-          alert("You do not have permission to delete this application.");
-        } else {
-          alert(data.message || "Delete failed.");
+        if (response.status !== 204 && response.data?.success !== true) {
+          throw new Error("Deletion result could not be confirmed.");
         }
-
-        return;
-      }
-
-      alert("Application deleted.");
-
-      setSelected(null);
-
-      await fetchApplications();
-    } catch (error) {
-      console.error("Delete application error:", error);
-
-      alert("Delete failed.");
-    }
+      },
+      "Application deletion completed successfully.",
+    );
   };
 
   // ======================================================
-  // LOADING
+  // SUMMARY
   // ======================================================
 
-  if (loading) {
-    return (
-      <div className="p-10 text-xl font-semibold">
-        Loading membership applications...
-      </div>
-    );
-  }
+  const isProcessing = processingId !== null;
+
+  const showSummary = !loading && !loadFailed;
+
+  const paidApplications = applications.filter(isApplicationFeePaid).length;
+
+  const awaitingVerification = applications.filter(
+    (application) =>
+      isBankTransfer(application) &&
+      normalize(application.applicationFeeStatus) === "pending" &&
+      normalize(application.applicationFeeBankTransferStatus) === "pending",
+  ).length;
+
+  const receiptUrl = selected
+    ? safeImageUrl(selected.applicationFeeBankTransferReceipt)
+    : undefined;
 
   // ======================================================
   // PAGE
   // ======================================================
 
   return (
-    <div className="p-8">
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-purple-950">
-          Membership Applications
-        </h1>
+    <div className="p-4 md:p-8">
+      {/* HEADER */}
 
-        <p className="text-gray-600 mt-2">
-          Review and manage new membership applications and verify application
-          fee payments.
-        </p>
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
+        <div>
+          <h1 className="text-3xl font-bold text-purple-950">
+            Membership Applications
+          </h1>
+
+          <p className="text-gray-600 mt-2">
+            Review and manage new membership applications and verify application
+            fee payments.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={refreshApplications}
+          disabled={loading || isProcessing || selected !== null}
+          className="bg-gray-800 hover:bg-gray-900 disabled:opacity-50 text-white px-5 py-3 rounded-lg font-semibold"
+        >
+          {loading ? "Refreshing..." : "🔄 Refresh"}
+        </button>
       </div>
 
-      <div className="bg-white rounded-2xl shadow overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-purple-950 text-white">
-              <tr>
-                <th className="p-4 text-left">Applicant</th>
+      {/* SUMMARY CARDS */}
 
-                <th className="p-4 text-left">Contact</th>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+        <div className="bg-white border rounded-xl shadow p-5">
+          <p className="text-sm text-gray-500">Total Applications</p>
 
-                <th className="p-4 text-left">Application Fee</th>
+          <p className="text-3xl font-bold text-purple-950 mt-2">
+            {showSummary ? applications.length : "—"}
+          </p>
+        </div>
 
-                <th className="p-4 text-left">Status</th>
+        <div className="bg-white border rounded-xl shadow p-5">
+          <p className="text-sm text-gray-500">Application Fees Paid</p>
 
-                <th className="p-4 text-left">Action</th>
-              </tr>
-            </thead>
+          <p className="text-3xl font-bold text-green-700 mt-2">
+            {showSummary ? paidApplications : "—"}
+          </p>
+        </div>
 
-            <tbody>
-              {applications.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="p-8 text-center text-gray-500">
-                    No membership applications found.
-                  </td>
-                </tr>
-              ) : (
-                applications.map((application) => {
-                  const isBankTransfer =
-                    application.applicationFeePaymentMethod === "bank_transfer";
+        <div className="bg-white border rounded-xl shadow p-5">
+          <p className="text-sm text-gray-500">
+            Bank Transfers Awaiting Verification
+          </p>
 
-                  const isAwaitingVerification =
-                    isBankTransfer &&
-                    application.applicationFeeStatus !== "Paid";
-
-                  const hasReceipt = Boolean(
-                    application.applicationFeeBankTransferReceipt,
-                  );
-
-                  return (
-                    <tr key={application._id} className="border-b">
-                      {/* ==================================================
-                          APPLICANT
-                          ================================================== */}
-
-                      <td className="p-4">
-                        <div className="flex items-center gap-4">
-                          <img
-                            src={application.photo}
-                            className="w-14 h-14 rounded-full object-cover"
-                            alt={application.fullName}
-                          />
-
-                          <div>
-                            <p className="font-bold">{application.fullName}</p>
-
-                            <p className="text-sm text-gray-500">
-                              {application.occupation}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* ==================================================
-                          CONTACT
-                          ================================================== */}
-
-                      <td className="p-4">
-                        <p>{application.email}</p>
-
-                        <p>{application.phone}</p>
-                      </td>
-
-                      {/* ==================================================
-                          APPLICATION FEE
-                          ================================================== */}
-
-                      <td className="p-4">
-                        <div className="space-y-1">
-                          <p className="font-semibold">
-                            $
-                            {(application.applicationFeeAmount ?? 0).toFixed(2)}
-                          </p>
-
-                          {isBankTransfer ? (
-                            <>
-                              <span className="inline-block bg-orange-100 text-orange-800 px-2 py-1 rounded text-xs font-semibold">
-                                Bank Transfer
-                              </span>
-
-                              {application.applicationFeeStatus === "Paid" ? (
-                                <span className="inline-block bg-green-100 text-green-800 px-2 py-1 rounded text-xs font-semibold ml-1">
-                                  Verified
-                                </span>
-                              ) : (
-                                <p className="text-xs text-orange-600 font-medium">
-                                  Awaiting verification
-                                </p>
-                              )}
-
-                              {hasReceipt && (
-                                <p className="text-xs text-green-600 font-semibold">
-                                  Receipt Submitted
-                                </p>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <span className="inline-block bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs font-semibold">
-                                Stripe
-                              </span>
-
-                              {application.applicationFeeStatus === "Paid" && (
-                                <span className="inline-block bg-green-100 text-green-800 px-2 py-1 rounded text-xs font-semibold ml-1">
-                                  Paid
-                                </span>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* ==================================================
-                          STATUS
-                          ================================================== */}
-
-                      <td className="p-4">
-                        <select
-                          value={application.status}
-                          onChange={(e) =>
-                            updateStatus(
-                              application._id,
-                              e.target.value as Application["status"],
-                            )
-                          }
-                          className="border rounded-lg p-2"
-                        >
-                          {statuses.map((status) => (
-                            <option key={status} value={status}>
-                              {status}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-
-                      {/* ==================================================
-                          ACTIONS
-                          ================================================== */}
-
-                      <td className="p-4">
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            onClick={() => setSelected(application)}
-                            className="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-lg font-semibold"
-                          >
-                            View
-                          </button>
-
-                          {isAwaitingVerification && (
-                            <button
-                              onClick={() =>
-                                verifyBankTransfer(application._id)
-                              }
-                              disabled={verifyingId === application._id}
-                              className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-semibold disabled:opacity-50"
-                            >
-                              {verifyingId === application._id
-                                ? "Verifying..."
-                                : "Verify Bank Transfer"}
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() => deleteApplication(application._id)}
-                            className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-semibold"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+          <p className="text-3xl font-bold text-orange-600 mt-2">
+            {showSummary ? awaitingVerification : "—"}
+          </p>
         </div>
       </div>
 
-      {/* ======================================================
-          APPLICANT DETAILS MODAL
-          ====================================================== */}
+      {/* NOTIFICATIONS */}
+
+      {notice && (
+        <div
+          role={notice.type === "error" ? "alert" : "status"}
+          className={`rounded-xl border p-4 mb-6 ${
+            notice.type === "success"
+              ? "bg-green-50 border-green-200 text-green-800"
+              : "bg-red-50 border-red-200 text-red-800"
+          }`}
+        >
+          <div className="flex justify-between items-start gap-4">
+            <p>{notice.message}</p>
+
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss notification"
+              className="text-lg font-bold"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* APPLICATIONS TABLE */}
+
+      {loading ? (
+        <div role="status" className="bg-white rounded-xl shadow p-8">
+          Loading membership applications...
+        </div>
+      ) : loadFailed ? (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl p-6"
+        >
+          <h2 className="text-lg font-bold text-red-800">
+            Unable to load membership applications
+          </h2>
+
+          <p className="text-red-700 mt-2">{error}</p>
+
+          <button
+            type="button"
+            onClick={refreshApplications}
+            disabled={isProcessing}
+            className="mt-4 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white px-5 py-2 rounded-lg"
+          >
+            Try Again
+          </button>
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl shadow overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-purple-950 text-white">
+                <tr>
+                  <th className="p-4 text-left">Applicant</th>
+
+                  <th className="p-4 text-left">Contact</th>
+
+                  <th className="p-4 text-left">Application Fee</th>
+
+                  <th className="p-4 text-left">Status</th>
+
+                  <th className="p-4 text-left">Action</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {applications.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-gray-500">
+                      No membership applications found.
+                    </td>
+                  </tr>
+                ) : (
+                  applications.map((application) => {
+                    const bankTransfer = isBankTransfer(application);
+
+                    const hasReceipt = Boolean(
+                      safeImageUrl(
+                        application.applicationFeeBankTransferReceipt,
+                      ),
+                    );
+
+                    const verifying =
+                      processingId === application._id &&
+                      processingAction === "verify";
+
+                    const deleting =
+                      processingId === application._id &&
+                      processingAction === "delete";
+
+                    const statusKnown = statuses.some(
+                      (status) => status === application.status,
+                    );
+
+                    return (
+                      <tr
+                        key={application._id}
+                        className="border-b hover:bg-gray-50"
+                      >
+                        {/* APPLICANT */}
+
+                        <td className="p-4">
+                          <div className="flex items-center gap-4">
+                            <SafeImage
+                              value={application.photo}
+                              alt={displayText(
+                                application.fullName,
+                                "Applicant",
+                              )}
+                              className="w-14 h-14 rounded-full object-cover shrink-0"
+                            />
+
+                            <div className="min-w-0">
+                              <p className="font-bold break-words">
+                                {displayText(application.fullName)}
+                              </p>
+
+                              <p className="text-sm text-gray-500">
+                                {displayText(application.occupation)}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* CONTACT */}
+
+                        <td className="p-4 break-words">
+                          <p>{displayText(application.email)}</p>
+
+                          <p>{displayText(application.phone)}</p>
+                        </td>
+
+                        {/* APPLICATION FEE */}
+
+                        <td className="p-4">
+                          <div className="space-y-2">
+                            <p className="font-semibold">
+                              {formatAmount(application.applicationFeeAmount)}
+                            </p>
+
+                            <p className="text-sm">
+                              {getPaymentMethod(
+                                application.applicationFeePaymentMethod,
+                              )}
+                            </p>
+
+                            <StatusBadge
+                              value={application.applicationFeeStatus}
+                            />
+
+                            {bankTransfer && (
+                              <>
+                                <p className="text-xs text-gray-600">
+                                  Transfer Status:{" "}
+                                  {displayText(
+                                    application.applicationFeeBankTransferStatus,
+                                  )}
+                                </p>
+
+                                <p
+                                  className={`text-xs font-semibold ${
+                                    hasReceipt
+                                      ? "text-green-700"
+                                      : "text-orange-600"
+                                  }`}
+                                >
+                                  {hasReceipt
+                                    ? "Receipt Submitted"
+                                    : "Receipt Missing or Unavailable"}
+                                </p>
+                              </>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* APPLICATION STATUS */}
+
+                        <td className="p-4">
+                          <div className="space-y-2">
+                            <StatusBadge value={application.status} />
+
+                            <select
+                              id={`application-status-${application._id}`}
+                              name={`application-status-${application._id}`}
+                              aria-label={`Application status for ${displayText(
+                                application.fullName,
+                              )}`}
+                              value={application.status || ""}
+                              disabled={
+                                isProcessing ||
+                                selected !== null ||
+                                !statuses.some((status) =>
+                                  canManuallySetStatus(application, status),
+                                )
+                              }
+                              onChange={(event) =>
+                                void updateStatus(
+                                  application._id,
+                                  event.target.value as ApplicationStatus,
+                                )
+                              }
+                              className="border rounded-lg p-2 disabled:bg-gray-100 disabled:text-gray-500"
+                            >
+                              {!statusKnown && (
+                                <option
+                                  value={application.status || ""}
+                                  disabled
+                                >
+                                  {displayText(application.status)}
+                                </option>
+                              )}
+
+                              {statuses.map((status) => (
+                                <option
+                                  key={status}
+                                  value={status}
+                                  disabled={
+                                    status !== application.status &&
+                                    !canManuallySetStatus(application, status)
+                                  }
+                                >
+                                  {status}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </td>
+
+                        {/* ADMINISTRATOR ACTIONS */}
+
+                        <td className="p-4">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelected(application)}
+                              disabled={isProcessing || selected !== null}
+                              className="bg-yellow-500 hover:bg-yellow-600 disabled:opacity-50 text-white px-4 py-2 rounded-lg font-semibold"
+                            >
+                              View
+                            </button>
+
+                            {canVerifyBankTransfer(application) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void verifyBankTransfer(application._id)
+                                }
+                                disabled={isProcessing || selected !== null}
+                                className="bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg font-semibold"
+                              >
+                                {verifying
+                                  ? "Verifying..."
+                                  : "Verify Bank Transfer"}
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void deleteApplication(application._id)
+                              }
+                              disabled={
+                                isProcessing ||
+                                selected !== null ||
+                                !canDeleteApplication(application)
+                              }
+                              title={
+                                canDeleteApplication(application)
+                                  ? "Delete application"
+                                  : "Protected application or payment record"
+                              }
+                              className="bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white px-4 py-2 rounded-lg font-semibold"
+                            >
+                              {deleting ? "Deleting..." : "Delete"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* APPLICANT DETAILS MODAL */}
 
       {selected && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-6 z-50">
-          <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-8">
-            {/* ==================================================
-                MODAL HEADER
-                ================================================== */}
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 md:p-6 z-50">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="applicant-details-title"
+            className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-xl"
+          >
+            {/* MODAL HEADER */}
 
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-3xl font-bold text-purple-950">
+            <div className="flex justify-between items-center gap-4 bg-purple-950 text-white p-5 md:p-6 sticky top-0 z-10">
+              <h2
+                id="applicant-details-title"
+                className="text-xl md:text-3xl font-bold"
+              >
                 Applicant Details
               </h2>
 
               <button
-                onClick={() => setSelected(null)}
-                className="text-red-600 font-bold"
+                type="button"
+                autoFocus
+                onClick={closeModal}
+                disabled={isProcessing}
+                className="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg font-bold"
               >
                 Close
               </button>
             </div>
 
-            {/* ==================================================
-                PHOTOS
-                ================================================== */}
+            <div className="p-5 md:p-8 space-y-8">
+              {/* MODAL NOTIFICATIONS */}
 
-            <div className="grid md:grid-cols-2 gap-6">
-              <div>
-                <p className="font-semibold mb-2">Passport Photograph</p>
+              {notice && (
+                <div
+                  role={notice.type === "error" ? "alert" : "status"}
+                  className={`border rounded-xl p-4 ${
+                    notice.type === "success"
+                      ? "bg-green-50 text-green-800 border-green-200"
+                      : "bg-red-50 text-red-800 border-red-200"
+                  }`}
+                >
+                  {notice.message}
+                </div>
+              )}
 
-                <img
-                  src={selected.photo}
-                  className="rounded-xl w-full"
-                  alt="Passport"
-                />
+              {/* PASSPORT AND SIGNATURE */}
+
+              <div className="grid md:grid-cols-2 gap-6">
+                <div>
+                  <p className="font-semibold mb-2">Passport Photograph</p>
+
+                  <SafeImage
+                    value={selected.photo}
+                    alt="Applicant passport photograph"
+                    className="rounded-xl w-full max-h-80 object-contain border"
+                  />
+                </div>
+
+                <div>
+                  <p className="font-semibold mb-2">Signature</p>
+
+                  <SafeImage
+                    value={selected.signature}
+                    alt="Applicant signature"
+                    className="rounded-xl w-full max-h-80 object-contain border"
+                  />
+                </div>
               </div>
 
+              {/* PERSONAL INFORMATION */}
+
               <div>
-                <p className="font-semibold mb-2">Signature</p>
+                <h3 className="text-xl font-bold text-purple-950 mb-4">
+                  Personal Information
+                </h3>
 
-                <img
-                  src={selected.signature}
-                  className="rounded-xl w-full border"
-                  alt="Signature"
-                />
+                <div className="grid md:grid-cols-2 gap-4">
+                  <Detail label="Name" value={displayText(selected.fullName)} />
+
+                  <Detail label="Email" value={displayText(selected.email)} />
+
+                  <Detail label="Phone" value={displayText(selected.phone)} />
+
+                  <Detail label="Gender" value={displayText(selected.gender)} />
+
+                  <Detail
+                    label="Date of Birth"
+                    value={formatDate(selected.dateOfBirth)}
+                  />
+
+                  <Detail
+                    label="Marital Status"
+                    value={displayText(selected.maritalStatus)}
+                  />
+
+                  <Detail
+                    label="Country"
+                    value={displayText(selected.country)}
+                  />
+
+                  <Detail label="State" value={displayText(selected.state)} />
+
+                  <Detail label="City" value={displayText(selected.city)} />
+
+                  <Detail
+                    label="Address"
+                    value={displayText(selected.address)}
+                  />
+
+                  <Detail
+                    label="Occupation"
+                    value={displayText(selected.occupation)}
+                  />
+
+                  <Detail
+                    label="Submitted"
+                    value={formatDate(selected.createdAt, true)}
+                  />
+
+                  <Detail
+                    label="Application Status"
+                    value={displayText(selected.status)}
+                  />
+                </div>
               </div>
-            </div>
 
-            {/* ==================================================
-                DETAILS
-                ================================================== */}
+              {/* NEXT OF KIN */}
 
-            <div className="mt-8 space-y-4">
-              <p>
-                <b>Name:</b> {selected.fullName}
-              </p>
+              <div>
+                <h3 className="text-xl font-bold text-purple-950 mb-4">
+                  Next of Kin
+                </h3>
 
-              <p>
-                <b>Email:</b> {selected.email}
-              </p>
+                <div className="grid md:grid-cols-2 gap-4">
+                  <Detail
+                    label="Name"
+                    value={displayText(selected.nextOfKin)}
+                  />
 
-              <p>
-                <b>Phone:</b> {selected.phone}
-              </p>
+                  <Detail
+                    label="Phone"
+                    value={displayText(selected.nextOfKinPhone)}
+                  />
+                </div>
+              </div>
 
-              <p>
-                <b>Gender:</b> {selected.gender}
-              </p>
+              {/* PREVIOUS INSTITUTION */}
 
-              <p>
-                <b>Date of Birth:</b> {selected.dateOfBirth}
-              </p>
+              <div>
+                <h3 className="text-xl font-bold text-purple-950 mb-4">
+                  Membership Background
+                </h3>
 
-              <p>
-                <b>Marital Status:</b> {selected.maritalStatus}
-              </p>
+                <div className="space-y-3">
+                  <Detail
+                    label="Previous Institution"
+                    value={formatBoolean(selected.previousInstitution)}
+                  />
 
-              <p>
-                <b>Country:</b> {selected.country}
-              </p>
+                  {selected.previousInstitution === true && (
+                    <Detail
+                      label="Institution Name"
+                      value={displayText(selected.institutionName)}
+                    />
+                  )}
 
-              <p>
-                <b>State:</b> {selected.state}
-              </p>
+                  <div>
+                    <p className="font-bold mb-2">Reason for Joining</p>
 
-              <p>
-                <b>City:</b> {selected.city}
-              </p>
+                    <p className="bg-gray-100 p-4 rounded-xl whitespace-pre-wrap break-words">
+                      {displayText(selected.reason)}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
-              <p>
-                <b>Address:</b> {selected.address}
-              </p>
-
-              <p>
-                <b>Occupation:</b> {selected.occupation}
-              </p>
-
-              <p>
-                <b>Next of Kin:</b> {selected.nextOfKin}
-              </p>
-
-              <p>
-                <b>Next of Kin Phone:</b> {selected.nextOfKinPhone}
-              </p>
-
-              {/* ==================================================
-                  APPLICATION FEE
-                  ================================================== */}
+              {/* APPLICATION FEE PAYMENT */}
 
               <div className="border rounded-2xl p-5 bg-gray-50">
                 <h3 className="text-xl font-bold text-purple-950 mb-4">
                   Application Fee Payment
                 </h3>
 
-                <div className="space-y-2">
-                  <p>
-                    <b>Amount:</b> $
-                    {(selected.applicationFeeAmount ?? 0).toFixed(2)}
-                  </p>
+                <div className="grid md:grid-cols-2 gap-4">
+                  <Detail
+                    label="Recorded Amount"
+                    value={formatAmount(selected.applicationFeeAmount)}
+                  />
 
-                  <p>
-                    <b>Payment Method:</b>{" "}
-                    {selected.applicationFeePaymentMethod === "bank_transfer"
-                      ? "Bank Transfer"
-                      : "Stripe"}
-                  </p>
+                  <Detail
+                    label="Payment Method"
+                    value={getPaymentMethod(
+                      selected.applicationFeePaymentMethod,
+                    )}
+                  />
 
-                  <p>
-                    <b>Payment Status:</b>{" "}
-                    {selected.applicationFeeStatus || "Pending"}
-                  </p>
+                  <div>
+                    <strong>Payment Status: </strong>
 
-                  {selected.applicationFeeDate && (
-                    <p>
-                      <b>Payment Date:</b>{" "}
-                      {new Date(selected.applicationFeeDate).toLocaleString()}
-                    </p>
-                  )}
+                    <StatusBadge value={selected.applicationFeeStatus} />
+                  </div>
 
-                  {selected.applicationFeeBankTransferDate && (
-                    <p>
-                      <b>Transfer Submitted:</b>{" "}
-                      {new Date(
-                        selected.applicationFeeBankTransferDate,
-                      ).toLocaleString()}
-                    </p>
-                  )}
+                  <Detail
+                    label="Payment Reference"
+                    value={displayText(selected.applicationFeeReference)}
+                  />
 
-                  {selected.applicationFeeBankTransferStatus && (
-                    <p>
-                      <b>Bank Transfer Status:</b>{" "}
-                      <span
-                        className={
-                          selected.applicationFeeBankTransferStatus ===
-                          "Verified"
-                            ? "text-green-600 font-semibold"
-                            : selected.applicationFeeBankTransferStatus ===
-                                "Rejected"
-                              ? "text-red-600 font-semibold"
-                              : "text-orange-600 font-semibold"
-                        }
-                      >
-                        {selected.applicationFeeBankTransferStatus}
-                      </span>
-                    </p>
+                  <Detail
+                    label="Payment Date"
+                    value={formatDate(selected.applicationFeeDate, true)}
+                  />
+
+                  {isBankTransfer(selected) && (
+                    <>
+                      <Detail
+                        label="Bank Transfer Reference"
+                        value={displayText(
+                          selected.applicationFeeBankTransferReference,
+                        )}
+                      />
+
+                      <Detail
+                        label="Transfer Submitted"
+                        value={formatDate(
+                          selected.applicationFeeBankTransferDate,
+                          true,
+                        )}
+                      />
+
+                      <div>
+                        <strong>Bank Transfer Status: </strong>
+
+                        <StatusBadge
+                          value={selected.applicationFeeBankTransferStatus}
+                        />
+                      </div>
+                    </>
                   )}
                 </div>
 
-                {/* ==================================================
-                    APPLICATION FEE BANK TRANSFER RECEIPT
-                    ================================================== */}
+                {/* BANK TRANSFER RECEIPT */}
 
-                {selected.applicationFeeBankTransferReceipt && (
+                {receiptUrl ? (
                   <div className="mt-6 border-t pt-5">
-                    <div className="flex items-center justify-between mb-3">
-                      <h4 className="text-lg font-bold text-purple-950">
-                        Application Fee Bank Transfer Receipt
-                      </h4>
+                    <h4 className="text-lg font-bold text-purple-950 mb-3">
+                      Application Fee Bank Transfer Receipt
+                    </h4>
 
-                      <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-xs font-semibold">
-                        Receipt Submitted
-                      </span>
+                    <div className="bg-white border rounded-xl p-4">
+                      <p className="text-sm text-gray-600 mb-3">
+                        The applicant submitted this receipt as evidence of the
+                        application fee bank transfer.
+                      </p>
+
+                      <p className="text-sm font-semibold text-orange-700 mb-4">
+                        Independently confirm the actual funds received in the
+                        bank account before verifying payment. A receipt alone
+                        is not proof of payment.
+                      </p>
+
+                      <a
+                        href={receiptUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        referrerPolicy="no-referrer"
+                        className="inline-flex items-center justify-center bg-purple-950 hover:bg-purple-900 text-white px-5 py-3 rounded-lg font-semibold"
+                      >
+                        View Payment Receipt
+                      </a>
                     </div>
 
-                    <div className="space-y-4">
-                      <div className="bg-white border rounded-xl p-4">
-                        <p className="text-sm text-gray-600 mb-3">
-                          The applicant submitted this receipt as proof of the
-                          application fee bank transfer.
-                        </p>
-
-                        <p className="text-sm text-gray-600 mb-4">
-                          Please verify the actual payment received in the bank
-                          account before approving or accepting the application.
-                        </p>
-
-                        <a
-                          href={selected.applicationFeeBankTransferReceipt}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center bg-purple-950 hover:bg-purple-900 text-white px-5 py-3 rounded-lg font-semibold transition"
-                        >
-                          View Payment Receipt
-                        </a>
-                      </div>
-
-                      <div className="bg-gray-100 rounded-xl p-3">
-                        <img
-                          src={selected.applicationFeeBankTransferReceipt}
-                          className="max-h-96 w-full object-contain rounded-lg bg-white border"
-                          alt="Application fee bank transfer payment receipt"
-                        />
-                      </div>
+                    <div className="bg-gray-100 rounded-xl p-3 mt-4">
+                      <img
+                        src={receiptUrl}
+                        alt="Application fee bank transfer receipt"
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        className="max-h-96 w-full object-contain rounded-lg bg-white border"
+                      />
                     </div>
                   </div>
-                )}
+                ) : isBankTransfer(selected) ? (
+                  <div className="mt-6 bg-red-50 border border-red-200 rounded-xl p-4">
+                    <p className="text-red-700 font-medium">
+                      No valid application fee bank transfer receipt is
+                      available for this application.
+                    </p>
+                  </div>
+                ) : null}
 
-                {/* ==================================================
-                    NO RECEIPT NOTICE
-                    ================================================== */}
+                {/* VERIFY BANK TRANSFER */}
 
-                {selected.applicationFeePaymentMethod === "bank_transfer" &&
-                  !selected.applicationFeeBankTransferReceipt && (
-                    <div className="mt-6 border-t pt-5">
-                      <div className="bg-red-50 border border-red-200 rounded-xl p-4">
-                        <p className="text-red-700 font-medium">
-                          No application fee bank transfer receipt was submitted
-                          with this application.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                {/* ==================================================
-                    VERIFY APPLICATION FEE BANK TRANSFER
-                    ================================================== */}
-
-                {selected.applicationFeePaymentMethod === "bank_transfer" &&
-                  selected.applicationFeeStatus !== "Paid" && (
-                    <button
-                      onClick={() => verifyBankTransfer(selected._id)}
-                      disabled={verifyingId === selected._id}
-                      className="mt-5 bg-green-600 hover:bg-green-700 text-white px-5 py-2 rounded-lg font-semibold disabled:opacity-50"
-                    >
-                      {verifyingId === selected._id
-                        ? "Verifying..."
-                        : "Verify Bank Transfer"}
-                    </button>
-                  )}
+                {canVerifyBankTransfer(selected) ? (
+                  <button
+                    type="button"
+                    onClick={() => void verifyBankTransfer(selected._id)}
+                    disabled={isProcessing || loading}
+                    className="mt-5 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white px-5 py-3 rounded-lg font-semibold"
+                  >
+                    {processingId === selected._id &&
+                    processingAction === "verify"
+                      ? "Verifying..."
+                      : "Verify Bank Transfer"}
+                  </button>
+                ) : isBankTransfer(selected) &&
+                  !isApplicationFeePaid(selected) ? (
+                  <p className="mt-4 text-sm text-orange-700">
+                    Verification is unavailable until the recorded payment
+                    information, transfer status and receipt meet the
+                    verification requirements.
+                  </p>
+                ) : null}
               </div>
 
-              {/* ==================================================
-                  REASON
-                  ================================================== */}
+              {/* DECLARATIONS AND AGREEMENTS */}
 
               <div>
-                <p className="font-bold mb-2">Reason for joining:</p>
+                <h3 className="text-xl font-bold text-purple-950 mb-4">
+                  Declarations and Agreements
+                </h3>
 
-                <p className="bg-gray-100 p-4 rounded-xl">{selected.reason}</p>
+                <div className="space-y-3">
+                  <Detail
+                    label="Declaration"
+                    value={formatAgreement(selected.declarationAccepted)}
+                  />
+
+                  <Detail
+                    label="Confidentiality Agreement"
+                    value={formatAgreement(selected.ndaAccepted)}
+                  />
+                </div>
               </div>
 
-              {/* ==================================================
-                  DECLARATION
-                  ================================================== */}
+              {/* ADMINISTRATOR NOTES */}
 
-              <p>
-                <b>Declaration:</b>{" "}
-                {selected.declarationAccepted ? "Accepted" : "Not accepted"}
-              </p>
+              {selected.adminNotes && (
+                <div>
+                  <h3 className="text-xl font-bold text-purple-950 mb-4">
+                    Administrator Notes
+                  </h3>
 
-              {/* ==================================================
-                  NDA
-                  ================================================== */}
+                  <p className="bg-gray-100 p-4 rounded-xl whitespace-pre-wrap break-words">
+                    {displayText(selected.adminNotes)}
+                  </p>
+                </div>
+              )}
 
-              <p>
-                <b>Confidentiality Agreement:</b>{" "}
-                {selected.ndaAccepted ? "Accepted" : "Not accepted"}
-              </p>
-
-              {/* ==================================================
-                  CLOSE
-                  ================================================== */}
+              {/* CLOSE MODAL */}
 
               <div className="pt-4 border-t">
                 <button
-                  onClick={() => setSelected(null)}
-                  className="bg-purple-950 hover:bg-purple-900 text-white px-6 py-3 rounded-lg font-semibold"
+                  type="button"
+                  onClick={closeModal}
+                  disabled={isProcessing}
+                  className="bg-purple-950 hover:bg-purple-900 disabled:opacity-50 text-white px-6 py-3 rounded-lg font-semibold"
                 >
                   Close Applicant
                 </button>
