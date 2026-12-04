@@ -56,11 +56,24 @@ export default function MemberDetails() {
         setLoading(true);
         setError("");
 
+        const token = localStorage.getItem("ogboniToken");
+        if (!token) {
+          throw new Error("Please log in as an approved member to view this profile.");
+        }
+
         const response = await fetch(
           `${import.meta.env.VITE_SERVER_URL}/api/ogboni/directory`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          },
         );
 
         if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            throw new Error("Your member session has expired. Please log in again.");
+          }
           throw new Error("Unable to load member information.");
         }
 

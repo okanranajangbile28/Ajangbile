@@ -14,19 +14,41 @@ interface Member {
   photo?: string;
 }
 
+const getAdminAuthConfig = () => {
+  const token = localStorage.getItem("token");
+  if (!token) {
+    throw new Error("Your admin session has expired. Please log in again.");
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  };
+};
+
 const OgboniAccountApplications = () => {
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const fetchApplications = async () => {
     try {
       const res = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/members`,
+        getAdminAuthConfig(),
       );
 
       setMembers(res.data.members || []);
+      setLoadError("");
     } catch (err) {
       console.error("Failed to fetch Ogboni account applications:", err);
+      setLoadError(
+        axios.isAxiosError(err) &&
+          (err.response?.status === 401 || err.response?.status === 403)
+          ? "Your admin session has expired. Please log in again."
+          : "Unable to load Ogboni account applications. Please try again.",
+      );
     } finally {
       setLoading(false);
     }
@@ -42,6 +64,8 @@ const OgboniAccountApplications = () => {
     try {
       await axios.patch(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/approve/${id}`,
+        {},
+        getAdminAuthConfig(),
       );
 
       await fetchApplications();
@@ -57,6 +81,7 @@ const OgboniAccountApplications = () => {
     try {
       await axios.delete(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/reject/${id}`,
+        getAdminAuthConfig(),
       );
 
       await fetchApplications();
@@ -77,9 +102,18 @@ const OgboniAccountApplications = () => {
         Ogboni Account Applications
       </h1>
 
+      {loadError && (
+        <div
+          role="alert"
+          className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800"
+        >
+          {loadError}
+        </div>
+      )}
+
       {loading ? (
         <p>Loading...</p>
-      ) : pending.length === 0 ? (
+      ) : loadError ? null : pending.length === 0 ? (
         <div className="bg-white rounded-xl shadow p-8">
           <p className="text-gray-600">
             No account applications awaiting approval.

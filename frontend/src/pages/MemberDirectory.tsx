@@ -32,6 +32,7 @@ const MemberDirectory = () => {
   const [members, setMembers] = useState<Member[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -39,12 +40,26 @@ const MemberDirectory = () => {
     const fetchMembers = async () => {
       try {
         setLoading(true);
+        setLoadError("");
+
+        const token = localStorage.getItem("ogboniToken");
+        if (!token) {
+          throw new Error("Please log in as an approved member to view the directory.");
+        }
 
         const response = await fetch(
           `${import.meta.env.VITE_SERVER_URL}/api/ogboni/directory`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          },
         );
 
         if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            throw new Error("Your member session has expired. Please log in again.");
+          }
           throw new Error("Unable to load member directory");
         }
 
@@ -66,6 +81,11 @@ const MemberDirectory = () => {
 
         if (!cancelled) {
           setMembers([]);
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load the member directory.",
+          );
         }
       } finally {
         if (!cancelled) {
@@ -187,7 +207,21 @@ const MemberDirectory = () => {
         )}
 
         {/* Empty directory */}
-        {!loading && members.length === 0 && (
+        {!loading && loadError && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-red-200 bg-white px-6 py-12 text-center shadow-sm"
+          >
+            <h2 className="text-xl font-bold text-purple-950">
+              Member directory unavailable
+            </h2>
+            <p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-gray-600">
+              {loadError}
+            </p>
+          </div>
+        )}
+
+        {!loading && !loadError && members.length === 0 && (
           <div className="rounded-2xl border border-gray-200 bg-white px-6 py-16 text-center shadow-sm">
             <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-purple-100 text-purple-900">
               <Users size={28} />
@@ -205,7 +239,10 @@ const MemberDirectory = () => {
         )}
 
         {/* No search results */}
-        {!loading && members.length > 0 && filteredMembers.length === 0 && (
+        {!loading &&
+          !loadError &&
+          members.length > 0 &&
+          filteredMembers.length === 0 && (
           <div className="rounded-2xl border border-gray-200 bg-white px-6 py-16 text-center shadow-sm">
             <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-purple-100 text-purple-900">
               <Search size={28} />
@@ -224,7 +261,7 @@ const MemberDirectory = () => {
         )}
 
         {/* Members */}
-        {!loading && filteredMembers.length > 0 && (
+        {!loading && !loadError && filteredMembers.length > 0 && (
           <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {filteredMembers.map((member) => {
               const chieftaincyTitle =

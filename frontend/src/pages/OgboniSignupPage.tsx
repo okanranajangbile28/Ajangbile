@@ -1,8 +1,14 @@
 import { useState } from "react";
 import { FaEye, FaEyeSlash } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
-import PhoneInput from "react-phone-input-2";
+import PhoneInputModule from "react-phone-input-2";
 import "react-phone-input-2/lib/style.css";
+
+// This CommonJS package exposes its React component through `.default` in some
+// production bundles. Normalize both CommonJS and ESM interop shapes.
+const PhoneInput =
+  (PhoneInputModule as unknown as { default?: typeof PhoneInputModule })
+    .default ?? PhoneInputModule;
 
 const OgboniSignupPage = () => {
   const navigate = useNavigate();
