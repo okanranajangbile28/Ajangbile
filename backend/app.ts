@@ -87,6 +87,17 @@ const allowedOrigins = [
   'https://ajangbile-frontend.onrender.com',
 ];
 
+const configuredOrigins = (process.env.CLIENT_URLS || process.env.CLIENT_URL || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+for (const origin of configuredOrigins) {
+  if (!allowedOrigins.includes(origin)) {
+    allowedOrigins.push(origin);
+  }
+}
+
 if (!isProduction) {
   allowedOrigins.push('http://localhost:5173');
 }
