@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 
 import {
   uploadProduct,
@@ -19,6 +20,21 @@ import { protect, restrictTo } from '../controllers/authControllers';
 const router = express.Router();
 
 /* ==========================================================
+   PRODUCT MANAGEMENT RATE LIMIT
+========================================================== */
+
+const productManagementLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'fail',
+    message: 'Too many product management requests. Please try again later.',
+  },
+});
+
+/* ==========================================================
    PUBLIC ROUTES
 ========================================================== */
 
@@ -26,12 +42,11 @@ router.get('/', getAllProducts);
 router.get('/:id', getProduct);
 
 /* ==========================================================
-   ADMIN ROUTES
+   PROTECTED ADMIN ROUTES
 ========================================================== */
 
-// Enable these when your authentication is ready.
-// router.use(protect);
-// router.use(restrictTo('admin'));
+router.use(protect);
+router.use(restrictTo('admin', 'developer'));
 
 /* ==========================================================
    CREATE PRODUCT
@@ -39,6 +54,7 @@ router.get('/:id', getProduct);
 
 router.post(
   '/',
+  productManagementLimiter,
   multipleSinglePhotos({
     name: 'images',
     maxCount: 4,
@@ -54,6 +70,7 @@ router.post(
 
 router.put(
   '/:id',
+  productManagementLimiter,
   multipleSinglePhotos({
     name: 'images',
     maxCount: 4,
@@ -67,6 +84,6 @@ router.put(
    DELETE PRODUCT
 ========================================================== */
 
-router.delete('/:id', deleteProduct);
+router.delete('/:id', productManagementLimiter, deleteProduct);
 
 export default router;

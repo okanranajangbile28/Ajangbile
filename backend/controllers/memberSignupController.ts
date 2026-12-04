@@ -1,8 +1,52 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcrypt';
+import mongoose, { isValidObjectId } from 'mongoose';
+import validator from 'validator';
 
 import MemberSignupRequest from '../models/memberSignupRequest';
 import User from '../models/userModel';
+
+// ======================================================
+// SECURITY HELPERS
+// ======================================================
+
+const isDuplicateError = (error: unknown): boolean => {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 11000
+  );
+};
+
+const validPasswordHash = (value: unknown): value is string => {
+  return (
+    typeof value === 'string' &&
+    /^\$2[ab]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(value)
+  );
+};
+
+const isAdmin = (res: Response): boolean => {
+  return res.locals.user?.role === 'admin';
+};
+
+const internalError = (res: Response, operation: string): void => {
+  console.error(`Membership operation failed: ${operation}`);
+
+  res.status(500).json({
+    success: false,
+    message: 'Unable to complete the request. Please try again later.',
+  });
+};
+
+class MembershipError extends Error {
+  constructor(
+    public statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 // ======================================================
 // SUBMIT SIGNUP REQUEST
@@ -13,60 +57,147 @@ export const signupRequest = async (
   res: Response,
 ): Promise<void> => {
   try {
-    const existingRequest = await MemberSignupRequest.findOne({
-      $or: [{ email: req.body.email }, { username: req.body.username }],
-    });
+    const fields = {
+      fullname: 200,
+      username: 100,
+      email: 254,
+      phone: 30,
+      gender: 50,
+      occupation: 200,
+      state: 100,
+      localGovernment: 100,
+      city: 100,
+      address: 500,
+    };
 
-    if (existingRequest) {
+    const data: Record<string, string> = {};
+
+    for (const [field, maxLength] of Object.entries(fields)) {
+      const value = req.body[field];
+
+      if (
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.trim().length > maxLength
+      ) {
+        res.status(400).json({
+          success: false,
+          message: `Please provide a valid ${field}.`,
+        });
+        return;
+      }
+
+      data[field] = value.trim();
+    }
+
+    data.email = data.email.toLowerCase();
+    data.username = data.username.toLowerCase();
+
+    if (!validator.isEmail(data.email)) {
       res.status(400).json({
         success: false,
-        message: 'A signup request already exists for this user.',
+        message: 'Please provide a valid email address.',
       });
       return;
     }
 
-    const existingUser = await User.findOne({
-      $or: [{ email: req.body.email }, { username: req.body.username }],
-    });
+    const password = req.body.password;
 
-    if (existingUser) {
+    if (
+      typeof password !== 'string' ||
+      password.length < 8 ||
+      Buffer.byteLength(password, 'utf8') > 72
+    ) {
       res.status(400).json({
         success: false,
-        message: 'A user with this email or username already exists.',
+        message:
+          'Password must contain at least 8 characters and must not exceed 72 bytes.',
       });
       return;
     }
 
-    const hashedPassword = await bcrypt.hash(req.body.password, 12);
+    if (
+      req.body.passwordConfirm !== undefined &&
+      password !== req.body.passwordConfirm
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'Passwords do not match.',
+      });
+      return;
+    }
+
+    const chieftaincyTitle = req.body.chieftaincyTitle ?? '';
+
+    if (typeof chieftaincyTitle !== 'string' || chieftaincyTitle.length > 200) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid chieftaincy title.',
+      });
+      return;
+    }
+
+    const duplicateFilter = {
+      $or: [{ email: data.email }, { username: data.username }],
+    };
+
+    const existingRequest = await MemberSignupRequest.exists(duplicateFilter);
+
+    const existingUser = await User.exists(duplicateFilter);
+
+    if (existingRequest || existingUser) {
+      res.status(400).json({
+        success: false,
+        message: 'An account or application already exists with these details.',
+      });
+      return;
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
+
+    const photo =
+      Array.isArray(req.body.images) && typeof req.body.images[0] === 'string'
+        ? req.body.images[0]
+        : '';
 
     const request = await MemberSignupRequest.create({
-      fullname: req.body.fullname,
-      username: req.body.username,
-      email: req.body.email,
+      ...data,
+
       password: hashedPassword,
-      phone: req.body.phone,
-      gender: req.body.gender,
-      occupation: req.body.occupation,
-      chieftaincyTitle: req.body.chieftaincyTitle,
-      state: req.body.state,
-      localGovernment: req.body.localGovernment,
-      city: req.body.city,
-      address: req.body.address,
-      photo: req.body.images?.[0] || '',
+
+      chieftaincyTitle: chieftaincyTitle.trim(),
+
+      photo,
+
       status: 'Pending',
     });
+
+    res.set('Cache-Control', 'no-store');
 
     res.status(201).json({
       success: true,
       message:
         'Your registration request has been submitted successfully and is awaiting administrator approval.',
-      request,
+      request: request.toJSON(),
     });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    if (isDuplicateError(error)) {
+      res.status(400).json({
+        success: false,
+        message: 'An account or application already exists with these details.',
+      });
+      return;
+    }
+
+    if (error instanceof mongoose.Error.ValidationError) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid membership application details.',
+      });
+      return;
+    }
+
+    internalError(res, 'signup');
   }
 };
 
@@ -75,23 +206,30 @@ export const signupRequest = async (
 // ======================================================
 
 export const getSignupRequests = async (
-  req: Request,
+  _req: Request,
   res: Response,
 ): Promise<void> => {
-  try {
-    const requests = await MemberSignupRequest.find().sort({
-      createdAt: -1,
+  if (!isAdmin(res)) {
+    res.status(403).json({
+      success: false,
+      message: 'Administrator permission required.',
     });
+    return;
+  }
+
+  try {
+    const requests = await MemberSignupRequest.find()
+      .select('-password -passwordConfirm')
+      .sort({ createdAt: -1 });
+
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
       requests,
     });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    internalError(res, 'list applications');
   }
 };
 
@@ -103,79 +241,177 @@ export const approveSignupRequest = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
+  if (!isAdmin(res)) {
+    res.status(403).json({
+      success: false,
+      message: 'Administrator permission required.',
+    });
+    return;
+  }
+
+  if (!isValidObjectId(req.params.id)) {
+    res.status(400).json({
+      success: false,
+      message: 'Invalid application ID.',
+    });
+    return;
+  }
+
   try {
-    const request = await MemberSignupRequest.findById(req.params.id);
+    await mongoose.connection.transaction(async (session) => {
+      const request = await MemberSignupRequest.findById(req.params.id)
+        .select('+password')
+        .session(session);
 
-    if (!request) {
-      res.status(404).json({
-        success: false,
-        message: 'Signup request not found.',
+      if (!request) {
+        throw new MembershipError(404, 'Signup request not found.');
+      }
+
+      if (request.status !== 'Pending') {
+        throw new MembershipError(
+          409,
+          'Only pending applications can be approved.',
+        );
+      }
+
+      const passwordHash = request.password;
+
+      if (!validPasswordHash(passwordHash)) {
+        throw new MembershipError(
+          409,
+          'This application requires a password recovery review.',
+        );
+      }
+
+      const existingUser = await User.collection.findOne(
+        {
+          $or: [{ email: request.email }, { username: request.username }],
+        },
+        { session },
+      );
+
+      if (existingUser) {
+        throw new MembershipError(
+          409,
+          'A user with this email or username already exists.',
+        );
+      }
+
+      const names = request.fullname.trim().split(/\s+/);
+
+      const approvedAt = new Date();
+
+      const user = new User({
+        fullname: request.fullname,
+
+        firstname: names[0],
+
+        lastname: names.slice(1).join(' ') || names[0],
+
+        username: request.username,
+
+        email: request.email,
+
+        password: passwordHash,
+
+        passwordConfirm: passwordHash,
+
+        phone: request.phone,
+
+        gender: request.gender,
+
+        occupation: request.occupation,
+
+        chieftaincyTitle: request.chieftaincyTitle,
+
+        state: request.state,
+
+        localGovernment: request.localGovernment,
+
+        city: request.city,
+
+        address: request.address,
+
+        photo: request.photo,
+
+        role: 'member',
+
+        approvalStatus: 'Approved',
+
+        approvedAt,
+
+        approvedBy: res.locals.user._id,
+
+        active: true,
       });
-      return;
-    }
 
-    if (request.status === 'Approved') {
-      res.status(400).json({
-        success: false,
-        message: 'This request has already been approved.',
+      // Validate the account before inserting it.
+      await user.validate();
+
+      // Preserve the existing bcrypt hash.
+      // Do not run the normal password hashing save hook.
+      const userData = user.toObject({
+        transform: false,
+        virtuals: false,
       });
-      return;
-    }
 
-    await User.create({
-      fullname: request.fullname,
+      delete (userData as any).passwordConfirm;
+      delete (userData as any).passwordResetToken;
+      delete (userData as any).passwordResetExpires;
 
-      firstname: request.fullname.split(' ')[0],
+      await User.collection.insertOne(userData, { session });
 
-      lastname:
-        request.fullname.split(' ').slice(1).join(' ') ||
-        request.fullname.split(' ')[0],
+      // Complete approval and remove obsolete credentials.
+      const result = await MemberSignupRequest.collection.updateOne(
+        {
+          _id: request._id,
+          status: 'Pending',
+        },
+        {
+          $set: {
+            status: 'Approved',
+            approvedAt,
+            createdUser: user._id,
+            updatedAt: approvedAt,
+          },
 
-      username: request.username,
+          $unset: {
+            password: '',
+            passwordConfirm: '',
+          },
+        },
+        { session },
+      );
 
-      email: request.email,
-
-      password: request.password,
-
-      passwordConfirm: request.password,
-
-      phone: request.phone,
-
-      gender: request.gender,
-
-      occupation: request.occupation,
-
-      chieftaincyTitle: request.chieftaincyTitle,
-
-      state: request.state,
-
-      localGovernment: request.localGovernment,
-
-      city: request.city,
-
-      address: request.address,
-
-      photo: request.photo,
-
-      role: 'member',
-
-      approvalStatus: 'Approved',
+      if (result.modifiedCount !== 1) {
+        throw new MembershipError(409, 'The application status has changed.');
+      }
     });
 
-    request.status = 'Approved';
-    request.approvedAt = new Date();
-
-    await request.save();
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
       message: 'Signup request approved successfully.',
     });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch (error) {
+    if (error instanceof MembershipError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    if (isDuplicateError(error)) {
+      res.status(409).json({
+        success: false,
+        message: 'A user with this email or username already exists.',
+      });
+      return;
+    }
+
+    internalError(res, 'approve application');
   }
 };
 
@@ -187,29 +423,56 @@ export const rejectSignupRequest = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  try {
-    const request = await MemberSignupRequest.findById(req.params.id);
+  if (!isAdmin(res)) {
+    res.status(403).json({
+      success: false,
+      message: 'Administrator permission required.',
+    });
+    return;
+  }
 
-    if (!request) {
-      res.status(404).json({
+  if (!isValidObjectId(req.params.id)) {
+    res.status(400).json({
+      success: false,
+      message: 'Invalid application ID.',
+    });
+    return;
+  }
+
+  try {
+    const result = await MemberSignupRequest.collection.updateOne(
+      {
+        _id: new mongoose.Types.ObjectId(req.params.id),
+        status: 'Pending',
+      },
+      {
+        $set: {
+          status: 'Rejected',
+          updatedAt: new Date(),
+        },
+
+        $unset: {
+          password: '',
+          passwordConfirm: '',
+        },
+      },
+    );
+
+    if (result.modifiedCount !== 1) {
+      res.status(409).json({
         success: false,
-        message: 'Signup request not found.',
+        message: 'Application not found or it has already been processed.',
       });
       return;
     }
 
-    request.status = 'Rejected';
-
-    await request.save();
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
       message: 'Signup request rejected.',
     });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    internalError(res, 'reject application');
   }
 };

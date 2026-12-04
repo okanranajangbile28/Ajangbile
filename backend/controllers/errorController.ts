@@ -1,107 +1,152 @@
-/* eslint-disable node/no-unsupported-features/es-syntax */
 import { Request, Response, NextFunction } from 'express';
-import mongoose from 'mongoose';
 
 import AppError from '../utils/appError';
 
-const handleCastErrorDB = (err: mongoose.Error.CastError) => {
-  const message = `Invalid ${err.path}: ${err.value}.`;
-  return new AppError(message, 400);
-};
+interface ErrorDetails {
+  name?: string;
+  message?: string;
+  code?: number | string;
+  statusCode?: number;
+  status?: number | string;
+  type?: string;
+  isOperational?: boolean;
+}
 
-const handleDuplicateFieldsDB = (err: any) => {
-  const value = err.keyValue
-    ? Object.values(err.keyValue).join(', ')
-    : 'Duplicate value';
-
-  return new AppError(
-    `Duplicate field value: ${value}. Please use another value.`,
-    400,
-  );
-};
-
-const handleValidationErrorDB = (err: mongoose.Error.ValidationError) => {
-  const errors = Object.values(err.errors).map((el) => el.message);
-
-  return new AppError(errors.join('. '), 400);
-};
-
-const handleJWTError = () =>
-  new AppError('Invalid token. Please log in again.', 401);
-
-const handleJWTExpiredError = () =>
-  new AppError('Your token has expired. Please log in again.', 401);
-
-const sendErrorDev = (err: any, req: Request, res: Response): void => {
-  console.error('\n================ ERROR ================');
-  console.error(err);
-  console.error('=======================================\n');
-
-  res.status(err.statusCode || 500).json({
-    status: err.status || 'error',
-    message: err.message,
-    error: err,
-    stack: err.stack,
-  });
-};
-
-const sendErrorProd = (err: AppError, req: Request, res: Response): void => {
-  if (err.isOperational) {
-    res.status(err.statusCode).json({
-      status: err.status,
-      message: err.message,
-    });
-
-    return;
+// Normalize HTTP error status codes.
+const getStatusCode = (value: unknown): number => {
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 400 &&
+    value <= 599
+  ) {
+    return value;
   }
 
-  console.error(err);
-
-  res.status(500).json({
-    status: 'error',
-    message: 'Something went very wrong.',
-  });
+  return 500;
 };
 
+// Return safe default messages.
+const getSafeMessage = (statusCode: number): string => {
+  switch (statusCode) {
+    case 400:
+      return 'Invalid request. Please check your input.';
+    case 401:
+      return 'Authentication required. Please log in again.';
+    case 403:
+      return 'You do not have permission to perform this action.';
+    case 404:
+      return 'The requested resource was not found.';
+    case 405:
+      return 'This request method is not allowed.';
+    case 409:
+      return 'The request conflicts with an existing record.';
+    case 413:
+      return 'The request is too large.';
+    case 415:
+      return 'Unsupported content type.';
+    case 422:
+      return 'The submitted information is invalid.';
+    case 429:
+      return 'Too many requests. Please try again later.';
+    case 502:
+      return 'An external service is temporarily unavailable.';
+    case 503:
+      return 'Service temporarily unavailable. Please try again later.';
+    default:
+      return statusCode >= 500
+        ? 'Something went wrong. Please try again later.'
+        : 'The request could not be completed.';
+  }
+};
+
+// Global error handler.
 export default (
-  err: any,
-  req: Request,
+  err: ErrorDetails,
+  _req: Request,
   res: Response,
   next: NextFunction,
 ): void => {
-  err.statusCode = err.statusCode || 500;
-  err.status = err.status || 'error';
-
-  if (process.env.NODE_ENV === 'development') {
-    sendErrorDev(err, req, res);
+  // Avoid sending a second response.
+  if (res.headersSent) {
+    next(err);
     return;
   }
 
-  let error: any = { ...err };
+  let statusCode = getStatusCode(err?.statusCode ?? err?.status);
 
-  error.message = err.message;
-  error.name = err.name;
-  error.code = err.code;
+  let message = getSafeMessage(statusCode);
 
-  if (error.name === 'CastError') {
-    error = handleCastErrorDB(err);
+  // Invalid MongoDB identifiers.
+  if (err?.name === 'CastError') {
+    statusCode = 400;
+    message = 'Invalid resource identifier.';
   }
 
-  if (error.code === 11000) {
-    error = handleDuplicateFieldsDB(err);
+  // Duplicate database records.
+  else if (err?.code === 11000) {
+    statusCode = 409;
+    message = 'A record with these details already exists.';
   }
 
-  if (error.name === 'ValidationError') {
-    error = handleValidationErrorDB(err);
+  // Database validation failures.
+  else if (err?.name === 'ValidationError') {
+    statusCode = 400;
+    message = 'Invalid information. Please check your input.';
   }
 
-  if (error.name === 'JsonWebTokenError') {
-    error = handleJWTError();
+  // Invalid authentication tokens.
+  else if (
+    err?.name === 'JsonWebTokenError' ||
+    err?.name === 'NotBeforeError'
+  ) {
+    statusCode = 401;
+    message = 'Invalid token. Please log in again.';
   }
 
-  if (error.name === 'TokenExpiredError') {
-    error = handleJWTExpiredError();
+  // Expired authentication tokens.
+  else if (err?.name === 'TokenExpiredError') {
+    statusCode = 401;
+    message = 'Your session has expired. Please log in again.';
   }
 
-  sendErrorProd(error, req, res);
+  // Malformed JSON.
+  else if (err?.type === 'entity.parse.failed') {
+    statusCode = 400;
+    message = 'Invalid JSON request.';
+  }
+
+  // Oversized requests.
+  else if (
+    err?.type === 'entity.too.large' ||
+    err?.code === 'LIMIT_FILE_SIZE'
+  ) {
+    statusCode = 413;
+    message = 'The submitted data or file is too large.';
+  }
+
+  // Other upload validation errors.
+  else if (err?.name === 'MulterError') {
+    statusCode = 400;
+    message = 'Invalid file upload.';
+  }
+
+  // Preserve safe, explicitly approved application messages.
+  else if (err instanceof AppError && err.isOperational && statusCode < 500) {
+    message = getSafeMessage(statusCode);
+  }
+
+  // Unexpected server errors.
+  if (statusCode >= 500) {
+    console.error(`[API ERROR] HTTP ${statusCode} - Server request failed.`);
+  }
+
+  // Prevent caching of error responses.
+  res.setHeader('Cache-Control', 'no-store');
+
+  // Never expose stack traces, raw errors or database values.
+  res.status(statusCode).json({
+    status: statusCode >= 500 ? 'error' : 'fail',
+    message,
+  });
 };

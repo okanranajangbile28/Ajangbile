@@ -1,9 +1,8 @@
 import express from 'express';
-import {
-  cloudUpload,
-  multipleSinglePhotos,
-  processMultipleImages,
-} from '../controllers/imageHandler';
+import rateLimit from 'express-rate-limit';
+
+import { cloudUpload, multipleSinglePhotos } from '../controllers/imageHandler';
+
 import {
   createBlog,
   deleteBlog,
@@ -11,31 +10,46 @@ import {
   getBlog,
   updateBlog,
 } from '../controllers/blogControllers';
+
 import { protect, restrictTo } from '../controllers/authControllers';
 
 const router = express.Router();
 
-router.route('/').get(getAllBlogs);
-router.route('/:id').get(getBlog);
-// router.use(protect);
+const blogMutationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'fail',
+    message: 'Too many blog modification requests. Please try again later.',
+  },
+});
 
-// router.use(restrictTo('admin'));
-//create blog
-router
-  .route('/')
-  .post(
-    multipleSinglePhotos({ name: 'images', maxCount: 4 }),
-    cloudUpload('OA/Blog'),
-    createBlog,
-  )
-  .get(getAllBlogs);
-router
-  .route('/:id')
-  .delete(deleteBlog)
-  .patch(
-    multipleSinglePhotos({ name: 'images', maxCount: 4 }),
-    processMultipleImages,
-    updateBlog,
-  );
+// Public read-only routes
+router.get('/', getAllBlogs);
+router.get('/:id', getBlog);
+
+// Protected administrator and developer routes
+router.use(protect);
+router.use(restrictTo('admin', 'developer'));
+
+router.post(
+  '/',
+  blogMutationLimiter,
+  multipleSinglePhotos({ name: 'images', maxCount: 1 }),
+  cloudUpload('OA/Blog'),
+  createBlog,
+);
+
+router.patch(
+  '/:id',
+  blogMutationLimiter,
+  multipleSinglePhotos({ name: 'images', maxCount: 1 }),
+  cloudUpload('OA/Blog'),
+  updateBlog,
+);
+
+router.delete('/:id', blogMutationLimiter, deleteBlog);
 
 export default router;

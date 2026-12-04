@@ -1,160 +1,242 @@
 import crypto from 'crypto';
 import validator from 'validator';
 import bcrypt from 'bcrypt';
+
 import { Model, model, models, Query, Schema } from 'mongoose';
+
 import { IUser, IUserMethods } from '../types';
 
-const userSchema = new Schema<IUser, Model<IUser>, IUserMethods>({
-  firstname: {
-    type: String,
-    required: [true, 'Please provide your first name'],
-    trim: true,
-  },
+// ======================================================
+// REMOVE SENSITIVE FIELDS FROM SERIALIZED USER DATA
+// ======================================================
 
-  lastname: {
-    type: String,
-    required: [true, 'Please provide your last name'],
-    trim: true,
-  },
+const removeSensitiveFields = (_doc: unknown, ret: Record<string, any>) => {
+  delete ret.password;
+  delete ret.passwordConfirm;
+  delete ret.passwordResetToken;
+  delete ret.passwordResetExpires;
+  delete ret.passwordChangedAt;
 
-  fullname: {
-    type: String,
-    required: [true, 'Please provide your full name'],
-    trim: true,
-  },
+  return ret;
+};
 
-  username: {
-    type: String,
-    lowercase: true,
-    unique: true,
-    required: [true, 'Please provide a username'],
-    trim: true,
-  },
+// ======================================================
+// USER SCHEMA
+// ======================================================
 
-  email: {
-    type: String,
-    required: [true, 'Please provide your email'],
-    unique: true,
-    lowercase: true,
-    validate: [validator.isEmail, 'Please provide a valid email'],
-  },
+const userSchema = new Schema<IUser, Model<IUser>, IUserMethods>(
+  {
+    firstname: {
+      type: String,
+      required: [true, 'Please provide your first name'],
+      trim: true,
+    },
 
-  phone: {
-    type: String,
-    required: [true, 'Please provide your phone number'],
-    trim: true,
-  },
+    lastname: {
+      type: String,
+      required: [true, 'Please provide your last name'],
+      trim: true,
+    },
 
-  gender: {
-    type: String,
-    required: [true, 'Please select your gender'],
-  },
+    fullname: {
+      type: String,
+      required: [true, 'Please provide your full name'],
+      trim: true,
+    },
 
-  occupation: {
-    type: String,
-    required: [true, 'Please provide your occupation'],
-    trim: true,
-  },
+    username: {
+      type: String,
+      lowercase: true,
+      unique: true,
+      required: [true, 'Please provide a username'],
+      trim: true,
+    },
 
-  chieftaincyTitle: {
-    type: String,
-    default: '',
-    trim: true,
-  },
+    email: {
+      type: String,
+      required: [true, 'Please provide your email'],
+      unique: true,
+      lowercase: true,
+      trim: true,
 
-  state: {
-    type: String,
-    required: [true, 'Please provide your state'],
-  },
+      validate: [validator.isEmail, 'Please provide a valid email'],
+    },
 
-  localGovernment: {
-    type: String,
-    required: [true, 'Please provide your local government'],
-  },
+    phone: {
+      type: String,
+      required: [true, 'Please provide your phone number'],
+      trim: true,
+    },
 
-  city: {
-    type: String,
-    required: [true, 'Please provide your city'],
-  },
+    gender: {
+      type: String,
+      required: [true, 'Please select your gender'],
+    },
 
-  address: {
-    type: String,
-    required: [true, 'Please provide your address'],
-  },
+    occupation: {
+      type: String,
+      required: [true, 'Please provide your occupation'],
+      trim: true,
+    },
 
-  // Cloudinary profile image URL
-  photo: {
-    type: String,
-    default: '',
-  },
+    chieftaincyTitle: {
+      type: String,
+      default: '',
+      trim: true,
+    },
 
-  role: {
-    type: String,
-    enum: ['admin', 'developer', 'member'],
-    default: 'member',
-  },
+    state: {
+      type: String,
+      required: [true, 'Please provide your state'],
+    },
 
-  approvalStatus: {
-    type: String,
-    enum: ['Pending', 'Approved', 'Rejected'],
-    default: 'Pending',
-  },
+    localGovernment: {
+      type: String,
+      required: [true, 'Please provide your local government'],
+    },
 
-  approvedAt: Date,
+    city: {
+      type: String,
+      required: [true, 'Please provide your city'],
+    },
 
-  approvedBy: {
-    type: Schema.Types.ObjectId,
-    ref: 'User',
-  },
+    address: {
+      type: String,
+      required: [true, 'Please provide your address'],
+    },
 
-  password: {
-    type: String,
-    required: [true, 'Please provide a password'],
-    minlength: 8,
-    select: false,
-  },
+    // Cloudinary profile image URL
+    photo: {
+      type: String,
+      default: '',
+    },
 
-  passwordConfirm: {
-    type: String,
-    required: [true, 'Please confirm your password'],
-    validate: {
-      validator: function (this: IUser, el: string) {
-        return el === this.password;
+    // Account role
+    role: {
+      type: String,
+      enum: ['admin', 'developer', 'member'],
+      default: 'member',
+    },
+
+    // Membership approval
+    approvalStatus: {
+      type: String,
+      enum: ['Pending', 'Approved', 'Rejected'],
+      default: 'Pending',
+    },
+
+    approvedAt: Date,
+
+    approvedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+
+    // Password
+    password: {
+      type: String,
+      required: [true, 'Please provide a password'],
+      minlength: 8,
+      select: false,
+
+      validate: {
+        validator: function (this: IUser, value: string) {
+          return Buffer.byteLength(value, 'utf8') <= 72;
+        },
+
+        message: 'Password must not exceed 72 bytes.',
       },
-      message: 'Passwords are not the same!',
+    },
+
+    // Password confirmation
+    passwordConfirm: {
+      type: String,
+      select: false,
+
+      required: [
+        function (this: IUser) {
+          return this.isNew || this.isModified('password');
+        },
+        'Please confirm your password',
+      ],
+
+      validate: {
+        validator: function (this: IUser, value: string) {
+          return value === this.password;
+        },
+
+        message: 'Passwords are not the same!',
+      },
+    },
+
+    // Required internally for JWT validation
+    passwordChangedAt: Date,
+
+    // Sensitive password recovery fields
+    passwordResetToken: {
+      type: String,
+      select: false,
+    },
+
+    passwordResetExpires: {
+      type: Number,
+      select: false,
+    },
+
+    // Account activation
+    active: {
+      type: Boolean,
+      default: true,
+      select: false,
     },
   },
 
-  passwordChangedAt: Date,
+  {
+    toJSON: {
+      transform: removeSensitiveFields,
+    },
 
-  passwordResetToken: String,
-
-  passwordResetExpires: Number,
-
-  active: {
-    type: Boolean,
-    default: true,
-    select: false,
+    toObject: {
+      transform: removeSensitiveFields,
+    },
   },
-});
+);
 
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
+// ======================================================
+// HASH PASSWORD BEFORE SAVING
+// ======================================================
+
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) {
+    return;
+  }
+
+  if (Buffer.byteLength(this.password, 'utf8') > 72) {
+    throw new Error('Password must not exceed 72 bytes.');
+  }
 
   this.password = await bcrypt.hash(this.password, 12);
 
   this.passwordConfirm = undefined;
-
-  next();
 });
 
+// ======================================================
+// RECORD PASSWORD CHANGE
+// ======================================================
+
 userSchema.pre<IUser>('save', function (next) {
-  if (!this.isModified('password') || this.isNew) return next();
+  if (!this.isModified('password') || this.isNew) {
+    return next();
+  }
 
   this.passwordChangedAt = new Date(Date.now() - 1000);
 
   next();
 });
+
+// ======================================================
+// EXCLUDE INACTIVE USERS
+// ======================================================
 
 userSchema.pre<Query<any, IUser>>(/^find/, function (next) {
   this.find({
@@ -166,12 +248,27 @@ userSchema.pre<Query<any, IUser>>(/^find/, function (next) {
   next();
 });
 
+// ======================================================
+// VERIFY PASSWORD
+// ======================================================
+
 userSchema.methods.correctPassword = async function (
   candidatePassword: string,
   userPassword: string,
 ) {
+  if (
+    typeof candidatePassword !== 'string' ||
+    typeof userPassword !== 'string'
+  ) {
+    return false;
+  }
+
   return bcrypt.compare(candidatePassword, userPassword);
 };
+
+// ======================================================
+// CHECK WHETHER PASSWORD CHANGED AFTER JWT ISSUE
+// ======================================================
 
 userSchema.methods.changedPasswordAfter = function (JWTTimestamp: number) {
   if (this.passwordChangedAt) {
@@ -185,6 +282,10 @@ userSchema.methods.changedPasswordAfter = function (JWTTimestamp: number) {
   return false;
 };
 
+// ======================================================
+// GENERATE SECURE PASSWORD RESET TOKEN
+// ======================================================
+
 userSchema.methods.createPasswordResetToken = function () {
   const resetToken = crypto.randomBytes(32).toString('hex');
 
@@ -193,10 +294,15 @@ userSchema.methods.createPasswordResetToken = function () {
     .update(resetToken)
     .digest('hex');
 
+  // Token expires after 10 minutes
   this.passwordResetExpires = Date.now() + 10 * 60 * 1000;
 
   return resetToken;
 };
+
+// ======================================================
+// EXPORT MODEL
+// ======================================================
 
 const User: Model<IUser, {}, IUserMethods> =
   models.User || model<IUser>('User', userSchema);

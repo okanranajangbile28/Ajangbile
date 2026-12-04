@@ -1,7 +1,7 @@
 import User from '../models/userModel';
 import catchAsync from '../utils/catchAsync';
 import AppError from '../utils/appError';
-import { deleteOne, getAll, getOne, updateOne } from './handlerFactory';
+import { deleteOne, getAll, getOne } from './handlerFactory';
 
 const filterObj = (obj: { [x: string]: any }, ...allowedFields: string[]) => {
   const newObj: { [key: string]: any } = {};
@@ -15,74 +15,223 @@ const filterObj = (obj: { [x: string]: any }, ...allowedFields: string[]) => {
   return newObj;
 };
 
+// ======================================================
+// PROTECTED ACCOUNT FIELDS
+// ======================================================
+
+const protectedFields = [
+  '_id',
+  'id',
+  'password',
+  'passwordConfirm',
+  'passwordCurrent',
+  'passwordChangedAt',
+  'passwordResetToken',
+  'passwordResetExpires',
+  'role',
+  'approvalStatus',
+  'approvedAt',
+  'approvedBy',
+  'active',
+  '__v',
+];
+
+const containsProtectedFields = (body: Record<string, unknown>) => {
+  return Object.keys(body).some(
+    (key) =>
+      protectedFields.includes(key) || key.startsWith('$') || key.includes('.'),
+  );
+};
+
+// ======================================================
+// GET CURRENT USER
+// ======================================================
+
 export const getMe = catchAsync<'auth'>(async (req, res, next) => {
   req.params.id = req.user.id;
+
   next();
 });
 
+// ======================================================
+// UPDATE PERSONAL PROFILE
+// ======================================================
+
 export const updateMe = catchAsync<'auth'>(async (req, res, next) => {
-  // Password updates are not allowed here
-  if (req.body.password || req.body.passwordConfirm) {
+  if (containsProtectedFields(req.body)) {
     return next(
-      new AppError(
-        'This route is not for password updates. Please use /updateMyPassword.',
-        400,
-      ),
+      new AppError('Protected account fields cannot be updated here.', 400),
     );
   }
 
-  // Allow users to update these fields
   const filteredBody = filterObj(
     req.body,
     'firstname',
     'lastname',
     'username',
     'email',
-    'photo',
   );
 
-  // If Cloudinary uploaded a new profile picture,
-  // save its URL.
   if (req.body.images?.length) {
     filteredBody.photo = req.body.images[0];
+  }
+
+  const currentUser = await User.findById(req.user.id);
+
+  if (!currentUser) {
+    return next(new AppError('User not found', 404));
+  }
+
+  if (
+    filteredBody.firstname !== undefined ||
+    filteredBody.lastname !== undefined
+  ) {
+    const firstname = filteredBody.firstname ?? currentUser.firstname;
+
+    const lastname = filteredBody.lastname ?? currentUser.lastname;
+
+    filteredBody.fullname = `${firstname} ${lastname}`.trim();
   }
 
   const updatedUser = await User.findByIdAndUpdate(req.user.id, filteredBody, {
     new: true,
     runValidators: true,
-  });
+  }).select(
+    '-password -passwordConfirm -passwordResetToken -passwordResetExpires',
+  );
+
+  if (!updatedUser) {
+    return next(new AppError('User not found', 404));
+  }
 
   res.status(200).json({
     status: 'success',
+
     data: {
       user: updatedUser,
     },
   });
 });
 
-export const deleteMe = catchAsync<'auth'>(async (req, res) => {
-  await User.findByIdAndUpdate(req.user.id, {
+// ======================================================
+// DEACTIVATE OWN ACCOUNT
+// ======================================================
+
+export const deleteMe = catchAsync<'auth'>(async (req, res, next) => {
+  const updatedUser = await User.findByIdAndUpdate(req.user.id, {
     active: false,
   });
 
-  res.status(204).json({
-    status: 'success',
-    data: null,
+  if (!updatedUser) {
+    return next(new AppError('User not found', 404));
+  }
+
+  res.clearCookie('jwt', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    path: '/',
+  });
+
+  res.status(204).send();
+});
+
+// ======================================================
+// DIRECT USER CREATION DISABLED
+// ======================================================
+
+export const createUser = catchAsync(async (_req, res) => {
+  res.status(405).json({
+    status: 'fail',
+    message:
+      'Direct user creation is disabled. Please use the registration process.',
   });
 });
 
-export const createUser = catchAsync(async (req, res) => {
-  res.status(500).json({
-    status: 'error',
-    message: 'This route is not defined! Please use /signup instead',
-  });
-});
+// ======================================================
+// GET USERS
+// ======================================================
 
 export const getUser = getOne(User);
 
 export const getAllUsers = getAll(User);
 
-// Do NOT update passwords with this route
-export const updateUser = updateOne(User);
+// ======================================================
+// ADMIN UPDATE USER
+//
+// Only explicitly permitted profile fields can
+// be modified through this endpoint.
+// ======================================================
+
+export const updateUser = catchAsync(async (req, res, next) => {
+  if (containsProtectedFields(req.body)) {
+    return next(
+      new AppError(
+        'Protected account fields cannot be updated through this endpoint.',
+        400,
+      ),
+    );
+  }
+
+  const filteredBody = filterObj(
+    req.body,
+    'firstname',
+    'lastname',
+    'username',
+    'email',
+    'phone',
+    'gender',
+    'occupation',
+    'chieftaincyTitle',
+    'state',
+    'localGovernment',
+    'city',
+    'address',
+  );
+
+  const currentUser = await User.findById(req.params.id);
+
+  if (!currentUser) {
+    return next(new AppError('User not found', 404));
+  }
+
+  if (
+    filteredBody.firstname !== undefined ||
+    filteredBody.lastname !== undefined
+  ) {
+    const firstname = filteredBody.firstname ?? currentUser.firstname;
+
+    const lastname = filteredBody.lastname ?? currentUser.lastname;
+
+    filteredBody.fullname = `${firstname} ${lastname}`.trim();
+  }
+
+  const updatedUser = await User.findByIdAndUpdate(
+    req.params.id,
+    filteredBody,
+    {
+      new: true,
+      runValidators: true,
+    },
+  ).select(
+    '-password -passwordConfirm -passwordResetToken -passwordResetExpires',
+  );
+
+  if (!updatedUser) {
+    return next(new AppError('User not found', 404));
+  }
+
+  res.status(200).json({
+    status: 'success',
+
+    data: {
+      data: updatedUser,
+    },
+  });
+});
+
+// ======================================================
+// ADMIN DELETE USER
+// ======================================================
 
 export const deleteUser = deleteOne(User);

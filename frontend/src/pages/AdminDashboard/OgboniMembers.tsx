@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 
 interface Member {
@@ -16,24 +16,43 @@ const OgboniMembers = () => {
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const fetchMembers = async () => {
+  // Administrator authentication configuration
+  const getAdminAuthConfig = useCallback(() => {
+    const token = localStorage.getItem("token");
+
+    if (!token) {
+      throw new Error("Administrator login required.");
+    }
+
+    return {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      withCredentials: true,
+    };
+  }, []);
+
+  // Fetch approved and other Ogboni members
+  const fetchMembers = useCallback(async () => {
     try {
       const res = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/members`,
+        getAdminAuthConfig(),
       );
 
       setMembers(res.data.members || []);
     } catch (err) {
-      console.log(err);
+      console.error("Failed to fetch Ogboni members:", err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [getAdminAuthConfig]);
 
   useEffect(() => {
     fetchMembers();
-  }, []);
+  }, [fetchMembers]);
 
+  // Permanently delete a member
   const deleteMember = async (member: Member) => {
     const confirmed = window.confirm(
       `Are you sure you want to permanently delete ${member.fullName}?\n\nThis action cannot be undone.`,
@@ -48,13 +67,14 @@ const OgboniMembers = () => {
 
       await axios.delete(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/members/${member._id}`,
+        getAdminAuthConfig(),
       );
 
       setMembers((currentMembers) =>
         currentMembers.filter((item) => item._id !== member._id),
       );
     } catch (err) {
-      console.log(err);
+      console.error("Failed to delete Ogboni member:", err);
       alert("Unable to delete this member. Please try again.");
     } finally {
       setDeletingId(null);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 
 interface Application {
@@ -51,166 +51,471 @@ interface Application {
   initiationInstructions?: string;
 }
 
+interface ApprovedApplicationsResponse {
+  success?: boolean;
+  applications?: Application[];
+}
+
+interface EmailResponse {
+  success?: boolean;
+  message?: string;
+}
+
+const serverUrl = import.meta.env.VITE_SERVER_URL;
+
+const getAdminAuthConfig = () => {
+  const token = localStorage.getItem("token");
+
+  if (!token) {
+    throw new Error("Administrator login required.");
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    withCredentials: true,
+  };
+};
+
+const isValidId = (id: unknown): id is string => {
+  return typeof id === "string" && /^[a-f\d]{24}$/i.test(id);
+};
+
+const isApproved = (application: Application): boolean => {
+  return (
+    typeof application.status === "string" &&
+    application.status.trim().toLowerCase() === "approved"
+  );
+};
+
+const safeImageUrl = (value: unknown): string | undefined => {
+  if (typeof value !== "string" || !value || value.length > 2048) {
+    return undefined;
+  }
+
+  try {
+    const url = new URL(value);
+
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "res.cloudinary.com" ||
+      url.username ||
+      url.password ||
+      url.port
+    ) {
+      return undefined;
+    }
+
+    return url.href;
+  } catch {
+    return undefined;
+  }
+};
+
+const displayText = (value: unknown, fallback = "Not Available"): string => {
+  return typeof value === "string" && value.trim() ? value.trim() : fallback;
+};
+
+const formatAmount = (amount: unknown): string => {
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
+    return "Amount Not Available";
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+};
+
+const formatDate = (value?: string, includeTime = false): string => {
+  if (!value) {
+    return "Not Set";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Not Available";
+  }
+
+  return includeTime ? date.toLocaleString() : date.toLocaleDateString();
+};
+
+const getPaymentMethod = (method?: string): string => {
+  const normalized =
+    typeof method === "string" ? method.trim().toLowerCase() : "";
+
+  switch (normalized) {
+    case "stripe":
+      return "Stripe";
+
+    case "bank_transfer":
+    case "bank transfer":
+      return "Bank Transfer";
+
+    case "paystack":
+      return "Paystack";
+
+    case "paypal":
+      return "PayPal";
+
+    default:
+      return displayText(method, "Not Selected");
+  }
+};
+
+const getPaymentStatus = (status?: string): string => {
+  const normalized =
+    typeof status === "string" ? status.trim().toLowerCase() : "";
+
+  switch (normalized) {
+    case "paid":
+      return "Paid";
+
+    case "pending":
+      return "Pending";
+
+    case "unpaid":
+      return "Unpaid";
+
+    case "failed":
+      return "Failed";
+
+    case "rejected":
+      return "Rejected";
+
+    case "refunded":
+      return "Refunded";
+
+    default:
+      return displayText(status, "Not Available");
+  }
+};
+
+const getPaymentStatusClass = (status?: string): string => {
+  const normalized = getPaymentStatus(status);
+
+  if (normalized === "Paid") {
+    return "text-green-700 font-semibold";
+  }
+
+  if (
+    normalized === "Failed" ||
+    normalized === "Rejected" ||
+    normalized === "Refunded"
+  ) {
+    return "text-red-700 font-semibold";
+  }
+
+  if (normalized === "Pending" || normalized === "Unpaid") {
+    return "text-orange-600 font-semibold";
+  }
+
+  return "text-gray-600 font-semibold";
+};
+
+const getInitiationStatus = (application: Application): string => {
+  const status =
+    typeof application.initiationStatus === "string"
+      ? application.initiationStatus.trim().toLowerCase()
+      : "";
+
+  if (status === "completed") {
+    return "Completed";
+  }
+
+  if (status === "scheduled") {
+    return "Scheduled";
+  }
+
+  if (status && status !== "pending") {
+    return displayText(application.initiationStatus);
+  }
+
+  const paymentStatus = getPaymentStatus(application.paymentStatus);
+
+  if (paymentStatus === "Paid") {
+    return "Ready to Schedule";
+  }
+
+  if (paymentStatus === "Pending" || paymentStatus === "Unpaid") {
+    return "Pending Payment";
+  }
+
+  return displayText(application.initiationStatus, "Not Available");
+};
+
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError(error)) {
+    switch (error.response?.status) {
+      case 400:
+        return "The request was invalid.";
+
+      case 401:
+        return "Your administrator session has expired. Please log in again.";
+
+      case 403:
+        return "You do not have permission to perform this action.";
+
+      case 404:
+        return "The requested record could not be found.";
+
+      case 409:
+        return "The record may have changed. Please refresh and try again.";
+
+      case 429:
+        return "Too many requests. Please wait before trying again.";
+
+      default:
+        return fallback;
+    }
+  }
+
+  if (
+    error instanceof Error &&
+    error.message === "Administrator login required."
+  ) {
+    return "Administrator login required. Please log in again.";
+  }
+
+  return fallback;
+};
+
+interface DetailProps {
+  label: string;
+  value: string;
+  className?: string;
+}
+
+const Detail = ({ label, value, className = "" }: DetailProps) => (
+  <p className="break-words whitespace-pre-wrap">
+    <strong>{label}:</strong> <span className={className}>{value}</span>
+  </p>
+);
+
+interface StatusItemProps {
+  label: string;
+  value: string;
+  className?: string;
+}
+
+const StatusItem = ({
+  label,
+  value,
+  className = "text-gray-900",
+}: StatusItemProps) => (
+  <div className="min-w-0">
+    <p className="text-sm text-gray-500">{label}</p>
+
+    <p className={`font-bold break-words ${className}`}>{value}</p>
+  </div>
+);
+
 const ApprovedMembers = () => {
   const [applications, setApplications] = useState<Application[]>([]);
+
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [error, setError] = useState("");
+
   const [resendingId, setResendingId] = useState<string | null>(null);
 
   const [selectedMember, setSelectedMember] = useState<Application | null>(
     null,
   );
 
-  const [showDetailsModal, setShowDetailsModal] = useState(false);
+  const requestId = useRef(0);
+  const actionLock = useRef(false);
 
-  // ======================================================
-  // FETCH APPROVED MEMBERS
-  // ======================================================
+  const activeRequest = useRef<AbortController | null>(null);
 
-  const fetchApprovedApplications = async () => {
+  const fetchApprovedApplications = useCallback(async () => {
+    if (actionLock.current) {
+      return;
+    }
+
+    activeRequest.current?.abort();
+
+    const controller = new AbortController();
+    activeRequest.current = controller;
+
+    const currentRequest = ++requestId.current;
+
+    setLoading(true);
+    setLoadFailed(false);
+    setError("");
+    setSelectedMember(null);
+
     try {
-      setLoading(true);
-
-      const res = await axios.get(
-        `${import.meta.env.VITE_SERVER_URL}/api/membership-applications/approved`,
+      const response = await axios.get<ApprovedApplicationsResponse>(
+        `${serverUrl}/api/membership-applications/approved`,
         {
-          withCredentials: true,
+          ...getAdminAuthConfig(),
+          signal: controller.signal,
+          timeout: 20000,
         },
       );
 
-      setApplications(res.data?.applications || []);
-    } catch (err: unknown) {
-      console.error("Failed to fetch approved members:", err);
-
-      if (axios.isAxiosError(err)) {
-        if (err.response?.status === 401) {
-          console.error(
-            "Admin authentication required. The JWT cookie was not sent or has expired.",
-          );
-        }
-
-        if (err.response?.status === 403) {
-          console.error("This account does not have admin access.");
-        }
+      if (controller.signal.aborted || currentRequest !== requestId.current) {
+        return;
       }
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  useEffect(() => {
-    fetchApprovedApplications();
+      if (
+        response.data?.success === false ||
+        !Array.isArray(response.data?.applications)
+      ) {
+        throw new Error("Invalid application response.");
+      }
+
+      const records = response.data.applications;
+
+      if (
+        records.some(
+          (record) =>
+            !record || typeof record !== "object" || !isValidId(record._id),
+        )
+      ) {
+        throw new Error("Invalid application records.");
+      }
+
+      setApplications(records);
+    } catch (err: unknown) {
+      if (controller.signal.aborted || currentRequest !== requestId.current) {
+        return;
+      }
+
+      setApplications([]);
+      setLoadFailed(true);
+
+      setError(
+        getErrorMessage(
+          err,
+          "Unable to load approved members. Please refresh and try again.",
+        ),
+      );
+    } finally {
+      if (!controller.signal.aborted && currentRequest === requestId.current) {
+        setLoading(false);
+      }
+    }
   }, []);
 
-  // ======================================================
-  // RESEND APPROVAL EMAIL
-  // ======================================================
+  useEffect(() => {
+    void fetchApprovedApplications();
+
+    return () => {
+      requestId.current += 1;
+      activeRequest.current?.abort();
+    };
+  }, [fetchApprovedApplications]);
+
+  useEffect(() => {
+    if (!selectedMember) {
+      return;
+    }
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectedMember(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [selectedMember]);
 
   const resendEmail = async (id: string) => {
-    if (resendingId) return;
+    if (actionLock.current || loading || loadFailed || !isValidId(id)) {
+      return;
+    }
 
-    const confirmed = window.confirm(
-      "Resend the membership approval email to this applicant?",
+    const applicant = applications.find(
+      (application) => application._id === id,
     );
 
-    if (!confirmed) return;
+    if (!applicant || !isApproved(applicant)) {
+      alert(
+        "This applicant could not be verified as approved. Please refresh the records.",
+      );
+
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Resend the membership approval email?\n\nApplicant: ${displayText(
+        applicant.fullName,
+      )}\nEmail: ${displayText(
+        applicant.email,
+      )}\n\nThis will send a real email to the applicant.`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    actionLock.current = true;
+    setResendingId(id);
 
     try {
-      setResendingId(id);
-
-      const res = await axios.post(
-        `${import.meta.env.VITE_SERVER_URL}/api/membership-applications/resend-approval-email/${id}`,
+      const response = await axios.post<EmailResponse>(
+        `${serverUrl}/api/membership-applications/resend-approval-email/${id}`,
         {},
         {
-          withCredentials: true,
+          ...getAdminAuthConfig(),
+          timeout: 30000,
         },
       );
 
-      alert(res.data?.message || "Approval email resent successfully.");
-    } catch (err: unknown) {
-      console.error("Resend approval email error:", err);
-
-      if (axios.isAxiosError(err)) {
-        if (err.response?.status === 401) {
-          alert("Your admin session has expired. Please log in again.");
-        } else if (err.response?.status === 403) {
-          alert("You do not have permission to perform this action.");
-        } else {
-          alert(
-            err.response?.data?.message || "Unable to resend approval email.",
-          );
-        }
-      } else {
-        alert("Unable to resend approval email.");
+      if (response.data?.success !== true) {
+        throw new Error("Email result could not be confirmed.");
       }
+
+      alert(
+        displayText(
+          response.data.message,
+          "Approval email request completed successfully.",
+        ),
+      );
+    } catch (err: unknown) {
+      alert(
+        getErrorMessage(
+          err,
+          "Unable to confirm whether the approval email was sent. Check before retrying to avoid duplicate emails.",
+        ),
+      );
     } finally {
+      actionLock.current = false;
       setResendingId(null);
     }
   };
 
-  // ======================================================
-  // HELPERS
-  // ======================================================
+  const approvedCount = applications.filter(isApproved).length;
 
-  const getPaymentStatus = (application: Application) => {
-    if (application.paymentStatus === "Paid") {
-      return "Paid";
-    }
+  const paidCount = applications.filter(
+    (application) =>
+      isApproved(application) &&
+      getPaymentStatus(application.paymentStatus) === "Paid",
+  ).length;
 
-    return "Pending";
-  };
+  const pendingCount = applications.filter(
+    (application) =>
+      isApproved(application) &&
+      ["Pending", "Unpaid"].includes(
+        getPaymentStatus(application.paymentStatus),
+      ),
+  ).length;
 
-  const getPaymentMethod = (application: Application) => {
-    if (application.paymentMethod === "stripe") {
-      return "Stripe";
-    }
-
-    if (
-      application.paymentMethod === "bank_transfer" ||
-      application.paymentMethod === "Bank Transfer"
-    ) {
-      return "Bank Transfer";
-    }
-
-    return "Not Selected";
-  };
-
-  const getInitiationStatus = (application: Application) => {
-    if (application.initiationStatus === "Scheduled") {
-      return "Scheduled";
-    }
-
-    if (application.paymentStatus === "Paid") {
-      return "Ready to Schedule";
-    }
-
-    return "Pending Payment";
-  };
-
-  const getPackageAmount = (packageName?: string) => {
-    switch (packageName) {
-      case "Basic":
-        return 224;
-
-      case "Standard":
-        return 450;
-
-      case "Premium":
-        return 750;
-
-      default:
-        return 0;
-    }
-  };
-
-  // ======================================================
-  // RENDER
-  // ======================================================
+  const showSummary = !loading && !loadFailed;
 
   return (
-    <div className="p-8">
-      {/* ==================================================
-          HEADER
-      ================================================== */}
+    <div className="p-4 md:p-8">
+      {/* HEADER */}
 
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
         <div>
@@ -225,42 +530,78 @@ const ApprovedMembers = () => {
         </div>
 
         <button
-          onClick={fetchApprovedApplications}
-          disabled={loading}
+          type="button"
+          onClick={() => void fetchApprovedApplications()}
+          disabled={loading || resendingId !== null || selectedMember !== null}
           className="bg-gray-800 hover:bg-gray-900 disabled:opacity-50 text-white px-5 py-3 rounded-lg font-semibold"
         >
-          🔄 Refresh
+          {loading ? "Refreshing..." : "🔄 Refresh"}
         </button>
       </div>
 
-      {/* ==================================================
-          LOADING
-      ================================================== */}
+      {/* SUMMARY */}
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+        <div className="bg-white rounded-xl shadow border border-gray-200 p-5">
+          <p className="text-sm text-gray-500">Approved Members</p>
+
+          <p className="text-3xl font-bold text-purple-900 mt-2">
+            {showSummary ? approvedCount : "—"}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-xl shadow border border-gray-200 p-5">
+          <p className="text-sm text-gray-500">Initiation Paid</p>
+
+          <p className="text-3xl font-bold text-green-700 mt-2">
+            {showSummary ? paidCount : "—"}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-xl shadow border border-gray-200 p-5">
+          <p className="text-sm text-gray-500">Pending Initiation Payment</p>
+
+          <p className="text-3xl font-bold text-orange-600 mt-2">
+            {showSummary ? pendingCount : "—"}
+          </p>
+        </div>
+      </div>
+
+      {/* LOADING AND ERROR STATES */}
 
       {loading ? (
-        <div className="bg-white rounded-xl shadow p-8">
+        <div role="status" className="bg-white rounded-xl shadow p-8">
           <p className="text-gray-500">Loading approved members...</p>
         </div>
-      ) : applications.length === 0 ? (
-        /* ==================================================
-           EMPTY STATE
-        ================================================== */
+      ) : loadFailed ? (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-xl p-6"
+        >
+          <h2 className="text-lg font-bold text-red-800">
+            Unable to load approved members
+          </h2>
 
+          <p className="text-red-700 mt-2">{error}</p>
+
+          <button
+            type="button"
+            onClick={() => void fetchApprovedApplications()}
+            className="mt-4 bg-red-700 hover:bg-red-800 text-white px-5 py-2 rounded-lg font-semibold"
+          >
+            Try Again
+          </button>
+        </div>
+      ) : applications.length === 0 ? (
         <div className="bg-white rounded-xl shadow p-8">
           <p className="text-gray-500">No approved members found.</p>
         </div>
       ) : (
-        /* ==================================================
-           MEMBERS
-        ================================================== */
-
         <div className="space-y-6">
           {applications.map((app) => {
-            const packageAmount = getPackageAmount(app.initiationPackage);
+            const photoUrl = safeImageUrl(app.photo);
 
-            const paymentStatus = getPaymentStatus(app);
-
-            const paymentMethod = getPaymentMethod(app);
+            const paymentStatus = getPaymentStatus(app.paymentStatus);
 
             const initiationStatus = getInitiationStatus(app);
 
@@ -270,203 +611,157 @@ const ApprovedMembers = () => {
                 className="bg-white rounded-2xl shadow-lg border border-gray-200 p-6"
               >
                 <div className="flex flex-col lg:flex-row gap-6">
-                  {/* ==================================================
-                      PHOTO
-                  ================================================== */}
+                  {/* PASSPORT PHOTOGRAPH */}
 
-                  <div>
-                    {app.photo ? (
+                  <div className="shrink-0">
+                    {photoUrl ? (
                       <img
-                        src={app.photo}
-                        alt={app.fullName}
+                        src={photoUrl}
+                        alt={displayText(app.fullName, "Applicant")}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
                         className="w-40 h-40 rounded-xl object-cover border-4 border-green-600"
                       />
                     ) : (
-                      <div className="w-40 h-40 rounded-xl bg-gray-200 flex items-center justify-center text-gray-500">
-                        No Photo
+                      <div className="w-40 h-40 rounded-xl bg-gray-200 flex items-center justify-center text-gray-500 text-center p-3">
+                        Photo Not Available
                       </div>
                     )}
                   </div>
 
-                  {/* ==================================================
-                      MEMBER INFORMATION
-                  ================================================== */}
+                  {/* MEMBER INFORMATION */}
 
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                      <h2 className="text-2xl font-bold text-purple-900">
-                        {app.fullName}
+                      <h2 className="text-2xl font-bold text-purple-900 break-words">
+                        {displayText(app.fullName)}
                       </h2>
 
-                      <span className="inline-flex w-fit bg-green-100 text-green-800 px-4 py-2 rounded-full font-bold">
-                        ✓ {app.status}
+                      <span
+                        className={`inline-flex w-fit px-4 py-2 rounded-full font-bold ${
+                          isApproved(app)
+                            ? "bg-green-100 text-green-800"
+                            : "bg-gray-100 text-gray-700"
+                        }`}
+                      >
+                        {isApproved(app) ? "✓ " : ""}
+                        {displayText(app.status)}
                       </span>
                     </div>
 
-                    {/* ==================================================
-                        BASIC DETAILS
-                    ================================================== */}
+                    {/* BASIC DETAILS */}
 
                     <div className="grid md:grid-cols-2 gap-3 mt-5">
-                      <p>
-                        <strong>Email:</strong> {app.email}
-                      </p>
+                      <Detail label="Email" value={displayText(app.email)} />
 
-                      <p>
-                        <strong>Phone:</strong> {app.phone}
-                      </p>
+                      <Detail label="Phone" value={displayText(app.phone)} />
 
-                      <p>
-                        <strong>Occupation:</strong> {app.occupation}
-                      </p>
+                      <Detail
+                        label="Occupation"
+                        value={displayText(app.occupation)}
+                      />
 
-                      <p>
-                        <strong>State:</strong> {app.state}
-                      </p>
+                      <Detail label="State" value={displayText(app.state)} />
 
-                      <p>
-                        <strong>City:</strong> {app.city || "N/A"}
-                      </p>
+                      <Detail label="City" value={displayText(app.city)} />
 
-                      <p>
-                        <strong>Application Fee:</strong>{" "}
-                        <span className="text-green-700 font-semibold">
-                          {app.applicationFeeAmount !== undefined
-                            ? `$${app.applicationFeeAmount.toFixed(2)}`
-                            : "Amount Not Available"}{" "}
-                          Paid
-                        </span>
-                      </p>
+                      <Detail
+                        label="Application Fee"
+                        value={formatAmount(app.applicationFeeAmount)}
+                      />
 
-                      <p>
-                        <strong>Application Fee Method:</strong>{" "}
-                        {app.applicationFeePaymentMethod === "bank_transfer"
-                          ? "Bank Transfer"
-                          : app.applicationFeePaymentMethod === "stripe"
-                            ? "Stripe"
-                            : "Not Available"}
-                      </p>
+                      <Detail
+                        label="Application Fee Method"
+                        value={getPaymentMethod(
+                          app.applicationFeePaymentMethod,
+                        )}
+                      />
 
-                      <p>
-                        <strong>Application Fee Status:</strong>{" "}
-                        <span className="text-green-700 font-semibold">
-                          {app.applicationFeeStatus || "Paid"}
-                        </span>
-                      </p>
+                      <Detail
+                        label="Application Fee Status"
+                        value={getPaymentStatus(app.applicationFeeStatus)}
+                        className={getPaymentStatusClass(
+                          app.applicationFeeStatus,
+                        )}
+                      />
                     </div>
 
-                    {/* ==================================================
-                        INITIATION PAYMENT STATUS
-                    ================================================== */}
+                    {/* INITIATION PAYMENT */}
 
                     <div className="mt-6 bg-purple-50 border border-purple-200 rounded-xl p-5">
                       <h3 className="text-lg font-bold text-purple-900 mb-4">
                         Initiation Payment
                       </h3>
 
-                      <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div>
-                          <p className="text-sm text-gray-500">Package</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                        <StatusItem
+                          label="Package"
+                          value={displayText(
+                            app.initiationPackage,
+                            "Not Selected",
+                          )}
+                        />
 
-                          <p className="font-bold text-gray-900">
-                            {app.initiationPackage || "Not Selected"}
-                          </p>
-                        </div>
+                        <StatusItem
+                          label="Recorded Amount"
+                          value={formatAmount(app.paymentAmount)}
+                        />
 
-                        <div>
-                          <p className="text-sm text-gray-500">Amount</p>
+                        <StatusItem
+                          label="Payment"
+                          value={paymentStatus}
+                          className={getPaymentStatusClass(app.paymentStatus)}
+                        />
 
-                          <p className="font-bold text-gray-900">
-                            {app.paymentAmount
-                              ? `$${app.paymentAmount.toLocaleString()}`
-                              : packageAmount
-                                ? `$${packageAmount.toLocaleString()}`
-                                : "Not Selected"}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-sm text-gray-500">Payment</p>
-
-                          <p
-                            className={`font-bold ${
-                              paymentStatus === "Paid"
-                                ? "text-green-700"
-                                : "text-orange-600"
-                            }`}
-                          >
-                            {paymentStatus}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-sm text-gray-500">Method</p>
-
-                          <p className="font-bold text-gray-900">
-                            {paymentMethod}
-                          </p>
-                        </div>
+                        <StatusItem
+                          label="Method"
+                          value={getPaymentMethod(app.paymentMethod)}
+                        />
                       </div>
                     </div>
 
-                    {/* ==================================================
-                        INITIATION STATUS
-                    ================================================== */}
+                    {/* INITIATION SCHEDULE */}
 
                     <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl p-4">
                       <div className="grid md:grid-cols-3 gap-4">
-                        <div>
-                          <p className="text-sm text-gray-500">
-                            Initiation Status
-                          </p>
+                        <StatusItem
+                          label="Initiation Status"
+                          value={initiationStatus}
+                          className={
+                            initiationStatus === "Completed"
+                              ? "text-green-700"
+                              : "text-gray-900"
+                          }
+                        />
 
-                          <p className="font-bold text-gray-900">
-                            {initiationStatus}
-                          </p>
-                        </div>
+                        <StatusItem
+                          label="Initiation Date"
+                          value={formatDate(app.initiationDate)}
+                        />
 
-                        <div>
-                          <p className="text-sm text-gray-500">
-                            Initiation Date
-                          </p>
-
-                          <p className="font-bold text-gray-900">
-                            {app.initiationDate
-                              ? new Date(
-                                  app.initiationDate,
-                                ).toLocaleDateString()
-                              : "Not Set"}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-sm text-gray-500">Venue</p>
-
-                          <p className="font-bold text-gray-900">
-                            {app.initiationVenue || "Not Set"}
-                          </p>
-                        </div>
+                        <StatusItem
+                          label="Venue"
+                          value={displayText(app.initiationVenue, "Not Set")}
+                        />
                       </div>
                     </div>
 
-                    {/* ==================================================
-                        ACTIONS
-                    ================================================== */}
+                    {/* ACTIONS */}
 
                     <div className="flex flex-wrap gap-4 mt-8">
                       <button
-                        onClick={() => {
-                          setSelectedMember(app);
-                          setShowDetailsModal(true);
-                        }}
-                        className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg font-semibold"
+                        type="button"
+                        onClick={() => setSelectedMember(app)}
+                        disabled={resendingId !== null}
+                        className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-6 py-3 rounded-lg font-semibold"
                       >
                         View Full Application
                       </button>
 
                       <button
-                        onClick={() => resendEmail(app._id)}
-                        disabled={resendingId === app._id}
+                        type="button"
+                        onClick={() => void resendEmail(app._id)}
+                        disabled={resendingId !== null || !isApproved(app)}
                         className="bg-green-600 hover:bg-green-700 disabled:bg-green-300 text-white px-6 py-3 rounded-lg font-semibold"
                       >
                         {resendingId === app._id
@@ -482,71 +777,79 @@ const ApprovedMembers = () => {
         </div>
       )}
 
-      {/* ======================================================
-          FULL APPLICATION MODAL
-      ====================================================== */}
+      {/* FULL APPLICATION MODAL */}
 
-      {showDetailsModal && selectedMember && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-5">
-          <div className="bg-white w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-xl">
-            {/* ==================================================
-                MODAL HEADER
-            ================================================== */}
+      {selectedMember && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 md:p-5">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approved-application-title"
+            className="bg-white w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-xl"
+          >
+            {/* MODAL HEADER */}
 
-            <div className="bg-purple-900 text-white p-6 flex justify-between items-center sticky top-0 z-10">
-              <h2 className="text-2xl font-bold">
+            <div className="bg-purple-900 text-white p-4 md:p-6 flex justify-between items-center gap-4 sticky top-0 z-10">
+              <h2
+                id="approved-application-title"
+                className="text-lg md:text-2xl font-bold"
+              >
                 Full Membership Application
               </h2>
 
               <button
-                onClick={() => {
-                  setShowDetailsModal(false);
-                  setSelectedMember(null);
-                }}
+                type="button"
+                autoFocus
+                onClick={() => setSelectedMember(null)}
                 className="bg-red-600 hover:bg-red-700 px-5 py-2 rounded-lg font-semibold"
               >
                 Close
               </button>
             </div>
 
-            {/* ==================================================
-                MODAL CONTENT
-            ================================================== */}
-
-            <div className="p-8 space-y-8">
-              {/* ==================================================
-                  PHOTOS
-              ================================================== */}
+            <div className="p-4 md:p-8 space-y-8">
+              {/* PASSPORT AND SIGNATURE */}
 
               <div className="flex flex-col md:flex-row gap-8">
-                {selectedMember.photo && (
-                  <div>
-                    <p className="font-bold mb-2">Passport Photograph</p>
+                <div>
+                  <p className="font-bold mb-2">Passport Photograph</p>
 
+                  {safeImageUrl(selectedMember.photo) ? (
                     <img
-                      src={selectedMember.photo}
-                      alt={selectedMember.fullName}
+                      src={safeImageUrl(selectedMember.photo)}
+                      alt={displayText(
+                        selectedMember.fullName,
+                        "Applicant photograph",
+                      )}
+                      referrerPolicy="no-referrer"
                       className="w-48 h-48 rounded-xl object-cover border"
                     />
-                  </div>
-                )}
+                  ) : (
+                    <div className="w-48 h-48 rounded-xl bg-gray-100 flex items-center justify-center text-gray-500">
+                      Photo Not Available
+                    </div>
+                  )}
+                </div>
 
-                {selectedMember.signature && (
-                  <div>
-                    <p className="font-bold mb-2">Signature</p>
+                <div>
+                  <p className="font-bold mb-2">Signature</p>
 
+                  {safeImageUrl(selectedMember.signature) ? (
                     <img
-                      src={selectedMember.signature}
+                      src={safeImageUrl(selectedMember.signature)}
                       alt="Applicant signature"
+                      referrerPolicy="no-referrer"
                       className="w-48 h-32 object-contain border rounded-xl"
                     />
-                  </div>
-                )}
+                  ) : (
+                    <div className="w-48 h-32 rounded-xl bg-gray-100 flex items-center justify-center text-gray-500">
+                      Signature Not Available
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* ==================================================
-                  PERSONAL INFORMATION
-              ================================================== */}
+              {/* PERSONAL INFORMATION */}
 
               <div>
                 <h3 className="text-xl font-bold text-purple-900 mb-4">
@@ -554,61 +857,64 @@ const ApprovedMembers = () => {
                 </h3>
 
                 <div className="grid md:grid-cols-2 gap-4">
-                  <p>
-                    <strong>Name:</strong> {selectedMember.fullName}
-                  </p>
+                  <Detail
+                    label="Name"
+                    value={displayText(selectedMember.fullName)}
+                  />
 
-                  <p>
-                    <strong>Email:</strong> {selectedMember.email}
-                  </p>
+                  <Detail
+                    label="Email"
+                    value={displayText(selectedMember.email)}
+                  />
 
-                  <p>
-                    <strong>Phone:</strong> {selectedMember.phone}
-                  </p>
+                  <Detail
+                    label="Phone"
+                    value={displayText(selectedMember.phone)}
+                  />
 
-                  <p>
-                    <strong>Gender:</strong> {selectedMember.gender || "N/A"}
-                  </p>
+                  <Detail
+                    label="Gender"
+                    value={displayText(selectedMember.gender)}
+                  />
 
-                  <p>
-                    <strong>Date of Birth:</strong>{" "}
-                    {selectedMember.dateOfBirth
-                      ? new Date(
-                          selectedMember.dateOfBirth,
-                        ).toLocaleDateString()
-                      : "N/A"}
-                  </p>
+                  <Detail
+                    label="Date of Birth"
+                    value={formatDate(selectedMember.dateOfBirth)}
+                  />
 
-                  <p>
-                    <strong>Marital Status:</strong>{" "}
-                    {selectedMember.maritalStatus || "N/A"}
-                  </p>
+                  <Detail
+                    label="Marital Status"
+                    value={displayText(selectedMember.maritalStatus)}
+                  />
 
-                  <p>
-                    <strong>Occupation:</strong> {selectedMember.occupation}
-                  </p>
+                  <Detail
+                    label="Occupation"
+                    value={displayText(selectedMember.occupation)}
+                  />
 
-                  <p>
-                    <strong>Country:</strong> {selectedMember.country || "N/A"}
-                  </p>
+                  <Detail
+                    label="Country"
+                    value={displayText(selectedMember.country)}
+                  />
 
-                  <p>
-                    <strong>State:</strong> {selectedMember.state}
-                  </p>
+                  <Detail
+                    label="State"
+                    value={displayText(selectedMember.state)}
+                  />
 
-                  <p>
-                    <strong>City:</strong> {selectedMember.city || "N/A"}
-                  </p>
+                  <Detail
+                    label="City"
+                    value={displayText(selectedMember.city)}
+                  />
 
-                  <p>
-                    <strong>Address:</strong> {selectedMember.address || "N/A"}
-                  </p>
+                  <Detail
+                    label="Address"
+                    value={displayText(selectedMember.address)}
+                  />
                 </div>
               </div>
 
-              {/* ==================================================
-                  NEXT OF KIN
-              ================================================== */}
+              {/* NEXT OF KIN */}
 
               <div>
                 <h3 className="text-xl font-bold text-purple-900 mb-4">
@@ -616,20 +922,19 @@ const ApprovedMembers = () => {
                 </h3>
 
                 <div className="grid md:grid-cols-2 gap-4">
-                  <p>
-                    <strong>Name:</strong> {selectedMember.nextOfKin || "N/A"}
-                  </p>
+                  <Detail
+                    label="Name"
+                    value={displayText(selectedMember.nextOfKin)}
+                  />
 
-                  <p>
-                    <strong>Phone:</strong>{" "}
-                    {selectedMember.nextOfKinPhone || "N/A"}
-                  </p>
+                  <Detail
+                    label="Phone"
+                    value={displayText(selectedMember.nextOfKinPhone)}
+                  />
                 </div>
               </div>
 
-              {/* ==================================================
-                  MEMBERSHIP INFORMATION
-              ================================================== */}
+              {/* MEMBERSHIP INFORMATION */}
 
               <div>
                 <h3 className="text-xl font-bold text-purple-900 mb-4">
@@ -637,62 +942,61 @@ const ApprovedMembers = () => {
                 </h3>
 
                 <div className="grid md:grid-cols-2 gap-4">
-                  <p>
-                    <strong>Reason for Joining:</strong>{" "}
-                    {selectedMember.reason || "N/A"}
-                  </p>
+                  <Detail
+                    label="Reason for Joining"
+                    value={displayText(selectedMember.reason)}
+                  />
 
-                  <p>
-                    <strong>Referred By:</strong>{" "}
-                    {selectedMember.referredBy || "N/A"}
-                  </p>
+                  <Detail
+                    label="Referred By"
+                    value={displayText(selectedMember.referredBy)}
+                  />
 
-                  <p>
-                    <strong>Status:</strong>{" "}
-                    <span className="text-green-700 font-bold">
-                      {selectedMember.status}
-                    </span>
-                  </p>
+                  <Detail
+                    label="Status"
+                    value={displayText(selectedMember.status)}
+                    className={
+                      isApproved(selectedMember)
+                        ? "text-green-700 font-bold"
+                        : "text-gray-700 font-bold"
+                    }
+                  />
 
-                  <p>
-                    <strong>Application Fee:</strong>{" "}
-                    <span className="text-green-700 font-bold">
-                      {selectedMember.applicationFeeAmount !== undefined
-                        ? `$${selectedMember.applicationFeeAmount.toFixed(2)}`
-                        : "Amount Not Available"}{" "}
-                      Paid
-                    </span>
-                  </p>
+                  <Detail
+                    label="Application Fee"
+                    value={formatAmount(selectedMember.applicationFeeAmount)}
+                  />
 
-                  <p>
-                    <strong>Application Fee Method:</strong>{" "}
-                    {selectedMember.applicationFeePaymentMethod ===
-                    "bank_transfer"
-                      ? "Bank Transfer"
-                      : selectedMember.applicationFeePaymentMethod === "stripe"
-                        ? "Stripe"
-                        : "Not Available"}
-                  </p>
+                  <Detail
+                    label="Application Fee Status"
+                    value={getPaymentStatus(
+                      selectedMember.applicationFeeStatus,
+                    )}
+                    className={getPaymentStatusClass(
+                      selectedMember.applicationFeeStatus,
+                    )}
+                  />
 
-                  <p>
-                    <strong>Application Fee Reference:</strong>{" "}
-                    {selectedMember.applicationFeeReference || "Not Available"}
-                  </p>
+                  <Detail
+                    label="Application Fee Method"
+                    value={getPaymentMethod(
+                      selectedMember.applicationFeePaymentMethod,
+                    )}
+                  />
 
-                  <p>
-                    <strong>Application Fee Date:</strong>{" "}
-                    {selectedMember.applicationFeeDate
-                      ? new Date(
-                          selectedMember.applicationFeeDate,
-                        ).toLocaleString()
-                      : "Not Available"}
-                  </p>
+                  <Detail
+                    label="Application Fee Reference"
+                    value={displayText(selectedMember.applicationFeeReference)}
+                  />
+
+                  <Detail
+                    label="Application Fee Date"
+                    value={formatDate(selectedMember.applicationFeeDate, true)}
+                  />
                 </div>
               </div>
 
-              {/* ==================================================
-                  INITIATION PAYMENT
-              ================================================== */}
+              {/* INITIATION PAYMENT */}
 
               <div className="bg-purple-50 border border-purple-200 p-6 rounded-xl">
                 <h3 className="text-xl font-bold text-purple-900 mb-4">
@@ -700,55 +1004,45 @@ const ApprovedMembers = () => {
                 </h3>
 
                 <div className="grid md:grid-cols-2 gap-4">
-                  <p>
-                    <strong>Package:</strong>{" "}
-                    {selectedMember.initiationPackage || "Not Selected"}
-                  </p>
+                  <Detail
+                    label="Package"
+                    value={displayText(
+                      selectedMember.initiationPackage,
+                      "Not Selected",
+                    )}
+                  />
 
-                  <p>
-                    <strong>Amount:</strong>{" "}
-                    {selectedMember.paymentAmount
-                      ? `$${selectedMember.paymentAmount.toLocaleString()}`
-                      : "Pending"}
-                  </p>
+                  <Detail
+                    label="Recorded Amount"
+                    value={formatAmount(selectedMember.paymentAmount)}
+                  />
 
-                  <p>
-                    <strong>Payment Status:</strong>{" "}
-                    <span
-                      className={
-                        selectedMember.paymentStatus === "Paid"
-                          ? "text-green-700 font-bold"
-                          : "text-orange-600 font-bold"
-                      }
-                    >
-                      {selectedMember.paymentStatus || "Pending"}
-                    </span>
-                  </p>
+                  <Detail
+                    label="Payment Status"
+                    value={getPaymentStatus(selectedMember.paymentStatus)}
+                    className={getPaymentStatusClass(
+                      selectedMember.paymentStatus,
+                    )}
+                  />
 
-                  <p>
-                    <strong>Payment Method:</strong>{" "}
-                    {getPaymentMethod(selectedMember)}
-                  </p>
+                  <Detail
+                    label="Payment Method"
+                    value={getPaymentMethod(selectedMember.paymentMethod)}
+                  />
 
-                  <p>
-                    <strong>Payment Reference:</strong>{" "}
-                    {selectedMember.paymentReference || "Not Available"}
-                  </p>
+                  <Detail
+                    label="Payment Reference"
+                    value={displayText(selectedMember.paymentReference)}
+                  />
 
-                  <p>
-                    <strong>Payment Date:</strong>{" "}
-                    {selectedMember.paymentDate
-                      ? new Date(
-                          selectedMember.paymentDate,
-                        ).toLocaleDateString()
-                      : "Not Paid"}
-                  </p>
+                  <Detail
+                    label="Payment Date"
+                    value={formatDate(selectedMember.paymentDate, true)}
+                  />
                 </div>
               </div>
 
-              {/* ==================================================
-                  INITIATION SCHEDULE
-              ================================================== */}
+              {/* INITIATION SCHEDULE */}
 
               <div className="bg-green-50 border border-green-200 p-6 rounded-xl">
                 <h3 className="text-xl font-bold text-green-800 mb-4">
@@ -756,34 +1050,39 @@ const ApprovedMembers = () => {
                 </h3>
 
                 <div className="space-y-3">
-                  <p>
-                    <strong>Initiation Status:</strong>{" "}
-                    {selectedMember.initiationStatus || "Pending"}
-                  </p>
+                  <Detail
+                    label="Initiation Status"
+                    value={getInitiationStatus(selectedMember)}
+                  />
 
-                  <p>
-                    <strong>Initiation Date:</strong>{" "}
-                    {selectedMember.initiationDate
-                      ? new Date(
-                          selectedMember.initiationDate,
-                        ).toLocaleDateString()
-                      : "Not Set"}
-                  </p>
+                  <Detail
+                    label="Initiation Date"
+                    value={formatDate(selectedMember.initiationDate)}
+                  />
 
-                  <p>
-                    <strong>Initiation Time:</strong>{" "}
-                    {selectedMember.initiationTime || "Not Set"}
-                  </p>
+                  <Detail
+                    label="Initiation Time"
+                    value={displayText(
+                      selectedMember.initiationTime,
+                      "Not Set",
+                    )}
+                  />
 
-                  <p>
-                    <strong>Initiation Venue:</strong>{" "}
-                    {selectedMember.initiationVenue || "Not Set"}
-                  </p>
+                  <Detail
+                    label="Initiation Venue"
+                    value={displayText(
+                      selectedMember.initiationVenue,
+                      "Not Set",
+                    )}
+                  />
 
-                  <p>
-                    <strong>Instructions:</strong>{" "}
-                    {selectedMember.initiationInstructions || "Not Set"}
-                  </p>
+                  <Detail
+                    label="Instructions"
+                    value={displayText(
+                      selectedMember.initiationInstructions,
+                      "Not Set",
+                    )}
+                  />
                 </div>
               </div>
             </div>

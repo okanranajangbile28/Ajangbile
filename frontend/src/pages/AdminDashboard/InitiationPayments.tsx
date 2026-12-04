@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-
+import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
-
 import {
   CheckCircle,
   XCircle,
@@ -46,20 +44,217 @@ interface InitiationPaymentsResponse {
   applications: InitiationPayment[];
 }
 
-interface ApiErrorResponse {
-  message?: string;
-}
-
 interface ScheduleResponse {
   success: boolean;
   message?: string;
 }
 
+const serverUrl = import.meta.env.VITE_SERVER_URL;
+
+const getAdminAuthConfig = () => {
+  const token = localStorage.getItem("token");
+
+  if (!token) {
+    throw new Error("Administrator login required.");
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    withCredentials: true,
+  };
+};
+
+const isValidId = (id: string) => {
+  return /^[a-fA-F0-9]{24}$/.test(id);
+};
+
+const getErrorMessage = (err: unknown, fallback: string) => {
+  if (axios.isAxiosError(err)) {
+    switch (err.response?.status) {
+      case 400:
+        return "Invalid request. Please check the information provided.";
+      case 401:
+        return "Your administrator session has expired. Please log in again.";
+      case 403:
+        return "You do not have permission to perform this action.";
+      case 404:
+        return "The requested record could not be found.";
+      case 409:
+        return "This record has already changed. Please refresh and try again.";
+      case 429:
+        return "Too many requests. Please wait and try again.";
+      default:
+        return fallback;
+    }
+  }
+
+  if (err instanceof Error && err.message === "Administrator login required.") {
+    return err.message;
+  }
+
+  return fallback;
+};
+
+const getSafeReceiptUrl = (value?: string) => {
+  if (!value || value.length > 2048) {
+    return "";
+  }
+
+  try {
+    const url = new URL(value);
+
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "res.cloudinary.com" ||
+      url.username ||
+      url.password ||
+      url.port
+    ) {
+      return "";
+    }
+
+    return url.href;
+  } catch {
+    return "";
+  }
+};
+
+const formatDate = (value?: string) => {
+  if (!value) return "—";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return date.toLocaleString();
+};
+
+const formatDateInput = (value?: string) => {
+  if (!value) return "";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  return date.toISOString().split("T")[0];
+};
+
+const formatAmount = (value?: number) => {
+  const amount = Number(value);
+
+  if (!Number.isFinite(amount) || amount < 0) {
+    return "—";
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(amount);
+};
+
+const isPendingBankTransfer = (payment: InitiationPayment) => {
+  return (
+    payment.paymentMethod === "bank_transfer" &&
+    payment.bankTransferStatus === "Pending" &&
+    payment.paymentStatus === "Pending"
+  );
+};
+
+const getPaymentStatus = (payment: InitiationPayment) => {
+  if (payment.paymentStatus === "Paid") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
+        <CheckCircle size={14} />
+        Paid
+      </span>
+    );
+  }
+
+  if (payment.bankTransferStatus === "Rejected") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
+        <XCircle size={14} />
+        Rejected
+      </span>
+    );
+  }
+
+  if (isPendingBankTransfer(payment)) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-yellow-100 px-3 py-1 text-xs font-semibold text-yellow-700">
+        Pending Verification
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">
+      Pending
+    </span>
+  );
+};
+
+const getPackageBadge = (packageName?: string) => {
+  switch (packageName) {
+    case "Basic":
+      return (
+        <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
+          Basic
+        </span>
+      );
+
+    case "Standard":
+      return (
+        <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-semibold text-purple-700">
+          Standard
+        </span>
+      );
+
+    case "Premium":
+      return (
+        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-700">
+          Premium
+        </span>
+      );
+
+    default:
+      return <span className="text-gray-400">—</span>;
+  }
+};
+
+const getPaymentMethod = (payment: InitiationPayment) => {
+  if (payment.paymentMethod === "stripe") {
+    return (
+      <span className="inline-flex items-center gap-1 text-indigo-600">
+        <CreditCard size={15} />
+        Stripe
+      </span>
+    );
+  }
+
+  if (payment.paymentMethod === "bank_transfer") {
+    return (
+      <span className="inline-flex items-center gap-1 text-blue-600">
+        <Building2 size={15} />
+        Bank Transfer
+      </span>
+    );
+  }
+
+  return <span className="text-gray-400">Unknown</span>;
+};
+
 const InitiationPayments = () => {
   const [payments, setPayments] = useState<InitiationPayment[]>([]);
 
   const [loading, setLoading] = useState(true);
-
+  const [loadFailed, setLoadFailed] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   const [error, setError] = useState("");
@@ -79,54 +274,85 @@ const InitiationPayments = () => {
 
   const [scheduling, setScheduling] = useState(false);
 
-  const serverUrl = import.meta.env.VITE_SERVER_URL;
+  const actionLock = useRef(false);
+  const requestId = useRef(0);
 
-  const getErrorMessage = (err: unknown, fallback: string) => {
-    if (axios.isAxiosError<ApiErrorResponse>(err)) {
-      return err.response?.data?.message || fallback;
-    }
-
-    if (err instanceof Error) {
-      return err.message;
-    }
-
-    return fallback;
-  };
+  // ======================================================
+  // FETCH INITIATION PAYMENTS
+  // ======================================================
 
   const fetchPayments = useCallback(async () => {
+    const currentRequest = ++requestId.current;
+
     try {
       setLoading(true);
+      setLoadFailed(false);
       setError("");
 
       const response = await axios.get<InitiationPaymentsResponse>(
         `${serverUrl}/api/admin/initiation-payments`,
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
-      setPayments(response.data.applications || []);
+      if (currentRequest !== requestId.current) {
+        return;
+      }
+
+      if (
+        !response.data.success ||
+        !Array.isArray(response.data.applications)
+      ) {
+        throw new Error("Invalid payment response.");
+      }
+
+      setPayments(response.data.applications);
     } catch (err: unknown) {
-      console.error("Error fetching initiation payments:", err);
+      if (currentRequest !== requestId.current) {
+        return;
+      }
+
+      setPayments([]);
+      setLoadFailed(true);
 
       setError(getErrorMessage(err, "Unable to load initiation payments."));
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) {
+        setLoading(false);
+      }
     }
-  }, [serverUrl]);
+  }, []);
 
   useEffect(() => {
     void fetchPayments();
+
+    return () => {
+      requestId.current += 1;
+    };
   }, [fetchPayments]);
 
-  const handleVerify = async (applicationId: string) => {
-    const confirmed = window.confirm(
-      "Are you sure you want to verify this bank transfer? This will mark the initiation payment as PAID.",
-    );
+  // ======================================================
+  // VERIFY BANK TRANSFER
+  // ======================================================
 
-    if (!confirmed) {
+  const handleVerify = async (applicationId: string) => {
+    if (actionLock.current || loadFailed || !isValidId(applicationId)) {
       return;
     }
+
+    const payment = payments.find((item) => item._id === applicationId);
+
+    if (!payment || !isPendingBankTransfer(payment)) {
+      setError("This payment is not awaiting verification.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Are you sure you want to verify this bank transfer?\n\nOnly continue if you have confirmed that the actual payment has been received in the bank account.",
+    );
+
+    if (!confirmed) return;
+
+    actionLock.current = true;
 
     try {
       setProcessingId(applicationId);
@@ -135,31 +361,43 @@ const InitiationPayments = () => {
       await axios.patch(
         `${serverUrl}/api/admin/initiation-payments/${applicationId}/verify`,
         {},
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
-      alert("Bank transfer verified successfully.");
+      window.alert("Bank transfer verification submitted successfully.");
 
       await fetchPayments();
     } catch (err: unknown) {
-      console.error("Error verifying payment:", err);
-
       setError(getErrorMessage(err, "Unable to verify this bank transfer."));
     } finally {
+      actionLock.current = false;
       setProcessingId(null);
     }
   };
 
+  // ======================================================
+  // REJECT BANK TRANSFER
+  // ======================================================
+
   const handleReject = async (applicationId: string) => {
+    if (actionLock.current || loadFailed || !isValidId(applicationId)) {
+      return;
+    }
+
+    const payment = payments.find((item) => item._id === applicationId);
+
+    if (!payment || !isPendingBankTransfer(payment)) {
+      setError("This payment is not awaiting verification.");
+      return;
+    }
+
     const confirmed = window.confirm(
       "Are you sure you want to reject this bank transfer?",
     );
 
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
+
+    actionLock.current = true;
 
     try {
       setProcessingId(applicationId);
@@ -168,31 +406,37 @@ const InitiationPayments = () => {
       await axios.patch(
         `${serverUrl}/api/admin/initiation-payments/${applicationId}/reject`,
         {},
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
-      alert("Bank transfer rejected.");
+      window.alert("Bank transfer rejection submitted successfully.");
 
       await fetchPayments();
     } catch (err: unknown) {
-      console.error("Error rejecting payment:", err);
-
       setError(getErrorMessage(err, "Unable to reject this bank transfer."));
     } finally {
+      actionLock.current = false;
       setProcessingId(null);
     }
   };
 
+  // ======================================================
+  // SCHEDULE MODAL
+  // ======================================================
+
   const openScheduleModal = (payment: InitiationPayment) => {
+    if (
+      actionLock.current ||
+      loadFailed ||
+      payment.paymentStatus !== "Paid" ||
+      !isValidId(payment._id)
+    ) {
+      return;
+    }
+
     setSelectedPayment(payment);
 
-    setInitiationDate(
-      payment.initiationDate
-        ? new Date(payment.initiationDate).toISOString().split("T")[0]
-        : "",
-    );
+    setInitiationDate(formatDateInput(payment.initiationDate));
 
     setInitiationTime(payment.initiationTime || "");
 
@@ -201,55 +445,76 @@ const InitiationPayments = () => {
     setInitiationInstructions(payment.initiationInstructions || "");
 
     setError("");
-
     setShowScheduleModal(true);
   };
 
-  const closeScheduleModal = () => {
-    if (scheduling) {
-      return;
-    }
-
+  const resetScheduleModal = () => {
     setShowScheduleModal(false);
     setSelectedPayment(null);
     setInitiationDate("");
     setInitiationTime("");
     setInitiationVenue("");
     setInitiationInstructions("");
+    setError("");
   };
 
+  const closeScheduleModal = () => {
+    if (actionLock.current) return;
+
+    resetScheduleModal();
+  };
+
+  // ======================================================
+  // SCHEDULE INITIATION AND SEND EMAIL
+  // ======================================================
+
   const handleScheduleAndSend = async () => {
-    if (!selectedPayment) {
+    if (actionLock.current || !selectedPayment || loadFailed) {
       return;
     }
 
-    if (!initiationDate) {
-      setError("Please select the initiation date.");
+    if (
+      !isValidId(selectedPayment._id) ||
+      selectedPayment.paymentStatus !== "Paid"
+    ) {
+      setError("Only applicants with confirmed payments can be scheduled.");
       return;
     }
 
-    if (!initiationTime) {
-      setError("Please enter the initiation time.");
+    if (!initiationDate || Number.isNaN(new Date(initiationDate).getTime())) {
+      setError("Please select a valid initiation date.");
       return;
     }
 
-    if (!initiationVenue.trim()) {
-      setError("Please enter the initiation venue.");
+    if (!initiationTime.trim() || initiationTime.trim().length > 100) {
+      setError("Please enter a valid initiation time.");
       return;
     }
 
-    if (!initiationInstructions.trim()) {
-      setError("Please enter the initiation instructions.");
+    if (!initiationVenue.trim() || initiationVenue.trim().length > 500) {
+      setError("Please enter a valid initiation venue.");
+      return;
+    }
+
+    if (
+      !initiationInstructions.trim() ||
+      initiationInstructions.trim().length > 5000
+    ) {
+      setError(
+        "Please enter initiation instructions of no more than 5,000 characters.",
+      );
       return;
     }
 
     const confirmed = window.confirm(
-      `Schedule the initiation for ${selectedPayment.fullName || "this applicant"} and send the initiation details by email?`,
+      `Schedule the initiation for ${
+        selectedPayment.fullName || "this applicant"
+      } and send the initiation details by email?`,
     );
 
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
+
+    actionLock.current = true;
 
     try {
       setScheduling(true);
@@ -259,120 +524,158 @@ const InitiationPayments = () => {
         `${serverUrl}/api/membership-applications/schedule-initiation/${selectedPayment._id}`,
         {
           initiationDate,
-          initiationTime,
+          initiationTime: initiationTime.trim(),
           initiationVenue: initiationVenue.trim(),
           initiationInstructions: initiationInstructions.trim(),
         },
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
       if (!response.data.success) {
-        throw new Error(
-          response.data.message || "Unable to schedule the initiation.",
-        );
+        throw new Error("Unable to schedule the initiation.");
       }
 
-      alert(
-        response.data.message ||
-          "Initiation scheduled and email sent successfully.",
-      );
+      window.alert(response.data.message || "Initiation scheduling completed.");
 
-      closeScheduleModal();
+      resetScheduleModal();
 
       await fetchPayments();
     } catch (err: unknown) {
-      console.error("Error scheduling initiation:", err);
-
       setError(
         getErrorMessage(
           err,
-          "Unable to schedule the initiation and send the email.",
+          "Unable to complete initiation scheduling. Refresh the payment record before trying again.",
         ),
       );
     } finally {
+      actionLock.current = false;
       setScheduling(false);
     }
   };
 
-  const formatDate = (date?: string) => {
-    if (!date) {
-      return "—";
-    }
+  // ======================================================
+  // RECEIPT LINKS
+  // ======================================================
 
-    return new Date(date).toLocaleString();
-  };
+  const renderReceipt = (payment: InitiationPayment, mobile = false) => {
+    const receiptUrl = getSafeReceiptUrl(payment.bankTransferReceipt);
 
-  const getPaymentStatus = (payment: InitiationPayment) => {
-    if (payment.paymentStatus === "Paid") {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-          <CheckCircle size={14} />
-          Paid
-        </span>
-      );
-    }
+    if (!receiptUrl) {
+      if (payment.bankTransferReceipt) {
+        return (
+          <span className="text-xs text-red-600">Invalid receipt link</span>
+        );
+      }
 
-    if (payment.bankTransferStatus === "Rejected") {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
-          <XCircle size={14} />
-          Rejected
-        </span>
-      );
-    }
-
-    if (
-      payment.paymentMethod === "bank_transfer" &&
-      payment.bankTransferStatus === "Pending"
-    ) {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-yellow-100 px-3 py-1 text-xs font-semibold text-yellow-700">
-          Pending Verification
-        </span>
+      return mobile ? null : (
+        <span className="text-xs text-gray-400">No receipt</span>
       );
     }
 
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">
-        Pending
-      </span>
+      <a
+        href={receiptUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        referrerPolicy="no-referrer"
+        className={
+          mobile
+            ? "mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gray-100 px-4 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-200"
+            : "inline-flex items-center gap-1 rounded-lg bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-200"
+        }
+      >
+        {mobile ? "View Payment Receipt" : "View Receipt"}
+
+        <ExternalLink size={14} />
+      </a>
     );
   };
 
-  const getPackageBadge = (packageName?: string) => {
-    switch (packageName) {
-      case "Basic":
-        return (
-          <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
-            Basic
-          </span>
-        );
+  // ======================================================
+  // PAYMENT ACTIONS
+  // ======================================================
 
-      case "Standard":
-        return (
-          <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-semibold text-purple-700">
-            Standard
-          </span>
-        );
+  const renderActions = (payment: InitiationPayment, mobile = false) => {
+    const disabled =
+      processingId !== null ||
+      scheduling ||
+      loadFailed ||
+      !isValidId(payment._id);
 
-      case "Premium":
-        return (
-          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-700">
-            Premium
-          </span>
-        );
+    const processing = processingId === payment._id;
 
-      default:
-        return <span className="text-gray-400">—</span>;
+    if (isPendingBankTransfer(payment)) {
+      return (
+        <div className={mobile ? "mt-4 grid grid-cols-2 gap-3" : "flex gap-2"}>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              void handleVerify(payment._id);
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-lg bg-green-600 font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50 ${
+              mobile ? "px-4 py-3 text-sm" : "px-3 py-2 text-xs"
+            }`}
+          >
+            {processing ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <CheckCircle size={14} />
+            )}
+            Verify
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              void handleReject(payment._id);
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-lg bg-red-600 font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 ${
+              mobile ? "px-4 py-3 text-sm" : "px-3 py-2 text-xs"
+            }`}
+          >
+            <XCircle size={14} />
+            Reject
+          </button>
+        </div>
+      );
     }
+
+    if (payment.paymentStatus === "Paid") {
+      return (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            openScheduleModal(payment);
+          }}
+          className={`inline-flex items-center justify-center gap-2 rounded-lg bg-purple-700 font-semibold text-white transition hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-50 ${
+            mobile ? "mt-4 w-full px-4 py-3 text-sm" : "px-3 py-2 text-xs"
+          }`}
+        >
+          <CalendarDays size={16} />
+
+          {payment.initiationStatus === "Scheduled"
+            ? mobile
+              ? "Update & Resend Initiation Details"
+              : "Update & Resend"
+            : "Schedule Initiation"}
+        </button>
+      );
+    }
+
+    return mobile ? null : <span className="text-xs text-gray-400">—</span>;
   };
+
+  // ======================================================
+  // LOADING
+  // ======================================================
 
   if (loading) {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
-        <div className="flex items-center gap-3 text-gray-600">
+        <div role="status" className="flex items-center gap-3 text-gray-600">
           <RefreshCw className="animate-spin" size={22} />
           Loading initiation payments...
         </div>
@@ -380,9 +683,51 @@ const InitiationPayments = () => {
     );
   }
 
+  // ======================================================
+  // SUMMARY
+  // ======================================================
+
+  const summaryCards = [
+    {
+      title: "Total Payments",
+      value: payments.length,
+      Icon: CreditCard,
+      textClass: "text-gray-800",
+      iconClass: "bg-purple-100 text-purple-700",
+    },
+    {
+      title: "Bank Transfers",
+      value: payments.filter(
+        (payment) => payment.paymentMethod === "bank_transfer",
+      ).length,
+      Icon: Building2,
+      textClass: "text-gray-800",
+      iconClass: "bg-blue-100 text-blue-700",
+    },
+    {
+      title: "Awaiting Verification",
+      value: payments.filter(isPendingBankTransfer).length,
+      Icon: RefreshCw,
+      textClass: "text-yellow-600",
+      iconClass: "bg-yellow-100 text-yellow-700",
+    },
+    {
+      title: "Paid",
+      value: payments.filter((payment) => payment.paymentStatus === "Paid")
+        .length,
+      Icon: CheckCircle,
+      textClass: "text-green-600",
+      iconClass: "bg-green-100 text-green-700",
+    },
+  ];
+
+  // ======================================================
+  // PAGE
+  // ======================================================
+
   return (
     <div className="p-4 md:p-6">
-      {/* Header */}
+      {/* HEADER */}
 
       <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
@@ -398,117 +743,68 @@ const InitiationPayments = () => {
 
         <button
           type="button"
+          disabled={processingId !== null || scheduling}
           onClick={() => {
             void fetchPayments();
           }}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-purple-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-purple-800"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-purple-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-purple-800 disabled:opacity-50"
         >
           <RefreshCw size={17} />
           Refresh
         </button>
       </div>
 
-      {/* Error */}
+      {/* ERROR */}
 
-      {error && (
-        <div className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+      {error && !showScheduleModal && (
+        <div
+          role="alert"
+          className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+        >
           {error}
         </div>
       )}
 
-      {/* Summary Cards */}
+      {/* SUMMARY CARDS */}
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Total */}
+        {summaryCards.map(({ title, value, Icon, textClass, iconClass }) => (
+          <div key={title} className="rounded-xl bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500">{title}</p>
 
-        <div className="rounded-xl bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Total Payments</p>
+                <p className={`mt-1 text-2xl font-bold ${textClass}`}>
+                  {loadFailed ? "—" : value}
+                </p>
+              </div>
 
-              <p className="mt-1 text-2xl font-bold text-gray-800">
-                {payments.length}
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-purple-100 p-3 text-purple-700">
-              <CreditCard size={24} />
-            </div>
-          </div>
-        </div>
-
-        {/* Bank Transfers */}
-
-        <div className="rounded-xl bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Bank Transfers</p>
-
-              <p className="mt-1 text-2xl font-bold text-gray-800">
-                {
-                  payments.filter(
-                    (payment) => payment.paymentMethod === "bank_transfer",
-                  ).length
-                }
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-blue-100 p-3 text-blue-700">
-              <Building2 size={24} />
+              <div className={`rounded-lg p-3 ${iconClass}`}>
+                <Icon size={24} />
+              </div>
             </div>
           </div>
-        </div>
-
-        {/* Awaiting Verification */}
-
-        <div className="rounded-xl bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Awaiting Verification</p>
-
-              <p className="mt-1 text-2xl font-bold text-yellow-600">
-                {
-                  payments.filter(
-                    (payment) =>
-                      payment.paymentMethod === "bank_transfer" &&
-                      payment.bankTransferStatus === "Pending" &&
-                      payment.paymentStatus === "Pending",
-                  ).length
-                }
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-yellow-100 p-3 text-yellow-700">
-              <RefreshCw size={24} />
-            </div>
-          </div>
-        </div>
-
-        {/* Paid */}
-
-        <div className="rounded-xl bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-gray-500">Paid</p>
-
-              <p className="mt-1 text-2xl font-bold text-green-600">
-                {
-                  payments.filter((payment) => payment.paymentStatus === "Paid")
-                    .length
-                }
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-green-100 p-3 text-green-700">
-              <CheckCircle size={24} />
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* Empty State */}
+      {/* FAILED REQUEST */}
 
-      {payments.length === 0 ? (
+      {loadFailed ? (
+        <div className="rounded-xl bg-white p-10 text-center shadow-sm">
+          <XCircle size={40} className="mx-auto mb-4 text-red-500" />
+
+          <h2 className="text-lg font-semibold text-gray-700">
+            Payments unavailable
+          </h2>
+
+          <p className="mt-2 text-sm text-gray-500">
+            Payment records could not be retrieved. Please refresh the page or
+            log in again.
+          </p>
+        </div>
+      ) : payments.length === 0 ? (
+        /* EMPTY STATE */
+
         <div className="rounded-xl bg-white p-10 text-center shadow-sm">
           <CreditCard size={40} className="mx-auto mb-4 text-gray-400" />
 
@@ -523,7 +819,7 @@ const InitiationPayments = () => {
         </div>
       ) : (
         <>
-          {/* Desktop Table */}
+          {/* DESKTOP TABLE */}
 
           <div className="hidden overflow-hidden rounded-xl bg-white shadow-sm lg:block">
             <div className="overflow-x-auto">
@@ -571,22 +867,10 @@ const InitiationPayments = () => {
                       </td>
 
                       <td className="px-5 py-4 font-semibold text-gray-800">
-                        ${Number(payment.paymentAmount || 0).toFixed(2)}
+                        {formatAmount(payment.paymentAmount)}
                       </td>
 
-                      <td className="px-5 py-4">
-                        {payment.paymentMethod === "stripe" ? (
-                          <span className="inline-flex items-center gap-1 text-indigo-600">
-                            <CreditCard size={15} />
-                            Stripe
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-blue-600">
-                            <Building2 size={15} />
-                            Bank Transfer
-                          </span>
-                        )}
-                      </td>
+                      <td className="px-5 py-4">{getPaymentMethod(payment)}</td>
 
                       <td className="px-5 py-4">{getPaymentStatus(payment)}</td>
 
@@ -596,23 +880,7 @@ const InitiationPayments = () => {
                           "—"}
                       </td>
 
-                      <td className="px-5 py-4">
-                        {payment.bankTransferReceipt ? (
-                          <a
-                            href={payment.bankTransferReceipt}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-200"
-                          >
-                            View Receipt
-                            <ExternalLink size={14} />
-                          </a>
-                        ) : (
-                          <span className="text-xs text-gray-400">
-                            No receipt
-                          </span>
-                        )}
-                      </td>
+                      <td className="px-5 py-4">{renderReceipt(payment)}</td>
 
                       <td className="whitespace-nowrap px-5 py-4 text-xs text-gray-500">
                         {formatDate(
@@ -622,55 +890,7 @@ const InitiationPayments = () => {
                         )}
                       </td>
 
-                      {/* ACTIONS */}
-
-                      <td className="px-5 py-4">
-                        {payment.paymentMethod === "bank_transfer" &&
-                        payment.bankTransferStatus === "Pending" &&
-                        payment.paymentStatus === "Pending" ? (
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              disabled={processingId === payment._id}
-                              onClick={() => {
-                                void handleVerify(payment._id);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <CheckCircle size={14} />
-                              Verify
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={processingId === payment._id}
-                              onClick={() => {
-                                void handleReject(payment._id);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <XCircle size={14} />
-                              Reject
-                            </button>
-                          </div>
-                        ) : payment.paymentStatus === "Paid" ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openScheduleModal(payment);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-purple-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-purple-800"
-                          >
-                            <CalendarDays size={14} />
-
-                            {payment.initiationStatus === "Scheduled"
-                              ? "Update & Resend"
-                              : "Schedule Initiation"}
-                          </button>
-                        ) : (
-                          <span className="text-xs text-gray-400">—</span>
-                        )}
-                      </td>
+                      <td className="px-5 py-4">{renderActions(payment)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -678,7 +898,7 @@ const InitiationPayments = () => {
             </div>
           </div>
 
-          {/* Mobile Cards */}
+          {/* MOBILE CARDS */}
 
           <div className="space-y-4 lg:hidden">
             {payments.map((payment) => (
@@ -713,18 +933,16 @@ const InitiationPayments = () => {
                     <p className="text-xs text-gray-400">Amount</p>
 
                     <p className="mt-1 font-bold text-gray-800">
-                      ${Number(payment.paymentAmount || 0).toFixed(2)}
+                      {formatAmount(payment.paymentAmount)}
                     </p>
                   </div>
 
                   <div>
                     <p className="text-xs text-gray-400">Method</p>
 
-                    <p className="mt-1 font-medium text-gray-700">
-                      {payment.paymentMethod === "stripe"
-                        ? "Stripe"
-                        : "Bank Transfer"}
-                    </p>
+                    <div className="mt-1 font-medium text-gray-700">
+                      {getPaymentMethod(payment)}
+                    </div>
                   </div>
 
                   <div>
@@ -740,73 +958,21 @@ const InitiationPayments = () => {
                   </div>
                 </div>
 
-                {payment.bankTransferReference && (
+                {(payment.bankTransferReference ||
+                  payment.paymentReference) && (
                   <div className="mt-4">
-                    <p className="text-xs text-gray-400">Transfer Reference</p>
+                    <p className="text-xs text-gray-400">Payment Reference</p>
 
                     <p className="mt-1 break-all text-sm text-gray-700">
-                      {payment.bankTransferReference}
+                      {payment.bankTransferReference ||
+                        payment.paymentReference}
                     </p>
                   </div>
                 )}
 
-                {payment.bankTransferReceipt && (
-                  <a
-                    href={payment.bankTransferReceipt}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gray-100 px-4 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-200"
-                  >
-                    View Payment Receipt
-                    <ExternalLink size={16} />
-                  </a>
-                )}
+                {renderReceipt(payment, true)}
 
-                {payment.paymentMethod === "bank_transfer" &&
-                  payment.bankTransferStatus === "Pending" &&
-                  payment.paymentStatus === "Pending" && (
-                    <div className="mt-4 grid grid-cols-2 gap-3">
-                      <button
-                        type="button"
-                        disabled={processingId === payment._id}
-                        onClick={() => {
-                          void handleVerify(payment._id);
-                        }}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-green-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <CheckCircle size={16} />
-                        Verify
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={processingId === payment._id}
-                        onClick={() => {
-                          void handleReject(payment._id);
-                        }}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <XCircle size={16} />
-                        Reject
-                      </button>
-                    </div>
-                  )}
-
-                {payment.paymentStatus === "Paid" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      openScheduleModal(payment);
-                    }}
-                    className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-purple-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-purple-800"
-                  >
-                    <CalendarDays size={17} />
-
-                    {payment.initiationStatus === "Scheduled"
-                      ? "Update & Resend Initiation Details"
-                      : "Schedule Initiation"}
-                  </button>
-                )}
+                {renderActions(payment, true)}
               </div>
             ))}
           </div>
@@ -817,12 +983,19 @@ const InitiationPayments = () => {
 
       {showScheduleModal && selectedPayment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
-            {/* Modal Header */}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="initiation-modal-title"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
+          >
+            {/* MODAL HEADER */}
 
             <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b bg-purple-900 px-6 py-5 text-white">
               <div>
-                <h2 className="text-xl font-bold">Schedule Initiation</h2>
+                <h2 id="initiation-modal-title" className="text-xl font-bold">
+                  Schedule Initiation
+                </h2>
 
                 <p className="mt-1 text-sm text-purple-100">
                   {selectedPayment.fullName || "Applicant"}
@@ -835,6 +1008,7 @@ const InitiationPayments = () => {
 
               <button
                 type="button"
+                aria-label="Close scheduling dialog"
                 onClick={closeScheduleModal}
                 disabled={scheduling}
                 className="rounded-lg px-3 py-2 text-xl text-white hover:bg-purple-800 disabled:opacity-50"
@@ -844,7 +1018,7 @@ const InitiationPayments = () => {
             </div>
 
             <div className="p-6">
-              {/* Payment Summary */}
+              {/* PAYMENT SUMMARY */}
 
               <div className="mb-6 rounded-xl bg-green-50 p-5">
                 <div className="flex flex-wrap items-center gap-3">
@@ -857,15 +1031,18 @@ const InitiationPayments = () => {
                   {getPackageBadge(selectedPayment.initiationPackage)}
 
                   <span className="font-bold text-green-800">
-                    ${Number(selectedPayment.paymentAmount || 0).toFixed(2)}
+                    {formatAmount(selectedPayment.paymentAmount)}
                   </span>
                 </div>
               </div>
 
-              {/* Date */}
+              {/* DATE */}
 
               <div className="mb-5">
-                <label className="mb-2 block text-sm font-semibold text-gray-700">
+                <label
+                  htmlFor="initiation-date"
+                  className="mb-2 block text-sm font-semibold text-gray-700"
+                >
                   <span className="inline-flex items-center gap-2">
                     <CalendarDays size={17} />
                     Initiation Date
@@ -873,6 +1050,8 @@ const InitiationPayments = () => {
                 </label>
 
                 <input
+                  id="initiation-date"
+                  name="initiationDate"
                   type="date"
                   value={initiationDate}
                   onChange={(event) => setInitiationDate(event.target.value)}
@@ -881,10 +1060,13 @@ const InitiationPayments = () => {
                 />
               </div>
 
-              {/* Time */}
+              {/* TIME */}
 
               <div className="mb-5">
-                <label className="mb-2 block text-sm font-semibold text-gray-700">
+                <label
+                  htmlFor="initiation-time"
+                  className="mb-2 block text-sm font-semibold text-gray-700"
+                >
                   <span className="inline-flex items-center gap-2">
                     <Clock3 size={17} />
                     Initiation Time
@@ -892,19 +1074,25 @@ const InitiationPayments = () => {
                 </label>
 
                 <input
+                  id="initiation-time"
+                  name="initiationTime"
                   type="text"
                   value={initiationTime}
                   onChange={(event) => setInitiationTime(event.target.value)}
                   placeholder="e.g. 10:00 AM"
+                  maxLength={100}
                   disabled={scheduling}
                   className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-purple-600 focus:ring-2 focus:ring-purple-200 disabled:bg-gray-100"
                 />
               </div>
 
-              {/* Venue */}
+              {/* VENUE */}
 
               <div className="mb-5">
-                <label className="mb-2 block text-sm font-semibold text-gray-700">
+                <label
+                  htmlFor="initiation-venue"
+                  className="mb-2 block text-sm font-semibold text-gray-700"
+                >
                   <span className="inline-flex items-center gap-2">
                     <MapPin size={17} />
                     Initiation Venue
@@ -912,53 +1100,65 @@ const InitiationPayments = () => {
                 </label>
 
                 <input
+                  id="initiation-venue"
+                  name="initiationVenue"
                   type="text"
                   value={initiationVenue}
                   onChange={(event) => setInitiationVenue(event.target.value)}
                   placeholder="Enter the initiation venue"
+                  maxLength={500}
                   disabled={scheduling}
                   className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-purple-600 focus:ring-2 focus:ring-purple-200 disabled:bg-gray-100"
                 />
               </div>
 
-              {/* Instructions */}
+              {/* INSTRUCTIONS */}
 
               <div className="mb-5">
-                <label className="mb-2 block text-sm font-semibold text-gray-700">
+                <label
+                  htmlFor="initiation-instructions"
+                  className="mb-2 block text-sm font-semibold text-gray-700"
+                >
                   Initiation Instructions
                 </label>
 
                 <textarea
+                  id="initiation-instructions"
+                  name="initiationInstructions"
                   value={initiationInstructions}
                   onChange={(event) =>
                     setInitiationInstructions(event.target.value)
                   }
                   placeholder="Enter everything the applicant needs to know before attending the initiation."
                   rows={6}
+                  maxLength={5000}
                   disabled={scheduling}
                   className="w-full resize-none rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-purple-600 focus:ring-2 focus:ring-purple-200 disabled:bg-gray-100"
                 />
               </div>
 
-              {/* Error */}
+              {/* MODAL ERROR */}
 
               {error && (
-                <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                <div
+                  role="alert"
+                  className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+                >
                   {error}
                 </div>
               )}
 
-              {/* Notice */}
+              {/* NOTICE */}
 
               <div className="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-4">
                 <p className="text-sm leading-6 text-blue-800">
                   When you click the button below, the initiation date, time,
-                  venue and instructions will be saved to the applicant's record
-                  and the initiation email will be sent to the applicant.
+                  venue and instructions will be submitted to the server for
+                  saving and sending the initiation email to the applicant.
                 </p>
               </div>
 
-              {/* Buttons */}
+              {/* BUTTONS */}
 
               <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
                 <button

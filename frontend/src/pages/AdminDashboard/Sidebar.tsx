@@ -14,6 +14,7 @@ import {
   CalendarDays,
   CreditCard,
   MessageSquare,
+  BarChart3,
 } from "lucide-react";
 
 import axios from "axios";
@@ -92,6 +93,10 @@ const menu = [
   {
     name: "Ogboni Blog CMS",
     icon: BookOpen,
+  },
+  {
+    name: "Analytics",
+    icon: BarChart3,
   },
   {
     name: "Email Center",

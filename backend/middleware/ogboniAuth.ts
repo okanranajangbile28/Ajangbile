@@ -1,73 +1,143 @@
 import { Request, Response, NextFunction } from 'express';
+
 import jwt, { JwtPayload } from 'jsonwebtoken';
+import { isValidObjectId } from 'mongoose';
 
 import OgboniMember from '../models/OgboniMember';
 import AppError from '../utils/appError';
 
+// ================= VERIFY JWT =================
+
 const verifyToken = (token: string, secret: string): Promise<JwtPayload> => {
   return new Promise((resolve, reject) => {
-    jwt.verify(token, secret, (err, decoded) => {
-      if (err) {
-        reject(err);
-        return;
-      }
+    jwt.verify(
+      token,
+      secret,
+      {
+        algorithms: ['HS256'],
+      },
+      (err, decoded) => {
+        if (err) {
+          return reject(err);
+        }
 
-      resolve(decoded as JwtPayload);
-    });
+        if (!decoded || typeof decoded === 'string') {
+          return reject(new Error('Invalid authentication token'));
+        }
+
+        resolve(decoded as JwtPayload);
+      },
+    );
   });
 };
+
+// ================= PROTECT OGBONI MEMBER =================
 
 export const protectOgboniMember = async (
   req: Request,
   res: Response,
   next: NextFunction,
-) => {
+): Promise<void> => {
   try {
-    let token: string | undefined;
+    const authorization = req.headers.authorization;
 
-    // Get token from Authorization header
-    if (
-      req.headers.authorization &&
-      req.headers.authorization.startsWith('Bearer')
-    ) {
-      token = req.headers.authorization.split(' ')[1];
-    }
+    const match = authorization?.match(/^Bearer\s+(\S+)$/i);
 
-    if (!token) {
+    if (!match || match[1].length > 8192) {
       return next(
         new AppError('You must be logged in as an Ogboni member.', 401),
       );
     }
 
-    // Verify JWT
-    const decoded = await verifyToken(token, process.env.JWT_SECRET as string);
+    const token = match[1];
 
-    // Make sure this token belongs to an Ogboni member
-    if (decoded.type !== 'ogboni-member') {
+    const secret = process.env.JWT_SECRET;
+
+    if (!secret || secret.length < 32) {
+      return next(new AppError('Authentication configuration error.', 500));
+    }
+
+    let decoded: JwtPayload;
+
+    try {
+      decoded = await verifyToken(token, secret);
+    } catch {
+      return next(
+        new AppError('Invalid or expired Ogboni member session.', 401),
+      );
+    }
+
+    // Verify token type and required claims
+    if (
+      decoded.type !== 'ogboni-member' ||
+      typeof decoded.id !== 'string' ||
+      !isValidObjectId(decoded.id) ||
+      typeof decoded.iat !== 'number' ||
+      typeof decoded.exp !== 'number'
+    ) {
       return next(new AppError('Invalid Ogboni member authentication.', 401));
     }
 
-    // Find the member
+    // Retrieve the current membership account
     const member = await OgboniMember.findById(decoded.id);
 
     if (!member) {
       return next(new AppError('Ogboni member account no longer exists.', 401));
     }
 
-    // Make sure the member is still approved
-    if (!member.approved) {
+    // Verify current approval status
+    if (member.approved !== true) {
       return next(
         new AppError('Your Ogboni membership is no longer approved.', 403),
       );
     }
 
-    // Attach member to request
+    // Invalidate old tokens after password changes
+    if (member.passwordChangedAt) {
+      const changedTimestamp = Math.floor(
+        member.passwordChangedAt.getTime() / 1000,
+      );
+
+      if (decoded.iat <= changedTimestamp) {
+        return next(
+          new AppError('Password changed. Please log in again.', 401),
+        );
+      }
+    }
+
+    // Preserve existing request compatibility
     req.ogboniMember = member;
 
-    next();
-  } catch (error) {
-    console.error('Ogboni authentication error:', error);
+    res.locals.ogboniMemberId = member._id.toString();
 
-    return next(new AppError('Invalid or expired Ogboni member session.', 401));
+    res.set('Cache-Control', 'no-store');
+
+    next();
+  } catch {
+    console.error('Ogboni authentication middleware failed.');
+
+    return next(new AppError('Unable to authenticate membership.', 500));
   }
+};
+
+// ================= PROFILE OWNERSHIP =================
+
+export const restrictToOwnProfile = (
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): void => {
+  if (!req.ogboniMember) {
+    return next(new AppError('Membership authentication required.', 401));
+  }
+
+  if (!isValidObjectId(req.params.id)) {
+    return next(new AppError('Invalid member ID.', 400));
+  }
+
+  if (req.ogboniMember._id.toString() !== req.params.id) {
+    return next(new AppError('You can only modify your own profile.', 403));
+  }
+
+  next();
 };

@@ -177,7 +177,7 @@ export const getTotalModelPerTime = <T extends Document>(
       );
     }
 
-    const totalAmount = await aggregator(
+    const totalAmount = await aggregator<T>(
       Model,
       startOfPeriod,
       endOfPeriod,
@@ -253,7 +253,7 @@ export const percentageChangeModel = <T extends Document>(
       previousTimeEnd = customTimeStart.clone();
     }
 
-    const currentTime = await aggregator(
+    const currentTime = await aggregator<T>(
       Model,
       currentTimeStart,
       currentTimeEnd,
@@ -262,7 +262,7 @@ export const percentageChangeModel = <T extends Document>(
       newField,
     );
 
-    const previousTime = await aggregator(
+    const previousTime = await aggregator<T>(
       Model,
       previousTimeStart,
       previousTimeEnd,

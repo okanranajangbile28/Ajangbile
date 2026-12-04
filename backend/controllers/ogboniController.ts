@@ -2,11 +2,24 @@ import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
+import validator from 'validator';
+import { isValidObjectId } from 'mongoose';
 
 import OgboniMember from '../models/OgboniMember';
+
 import { sendApprovalEmail, sendPasswordResetEmail } from '../utils/sendEmail';
 
-// ================= OGBONI JWT =================
+// ================= SECURITY HELPERS =================
+
+const getJWTSecret = (): string => {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret || secret.length < 32) {
+    throw new Error('Invalid JWT configuration');
+  }
+
+  return secret;
+};
 
 const signOgboniToken = (id: string) =>
   jwt.sign(
@@ -14,13 +27,43 @@ const signOgboniToken = (id: string) =>
       id,
       type: 'ogboni-member',
     },
-    process.env.JWT_SECRET as string,
+    getJWTSecret(),
     {
+      algorithm: 'HS256',
       expiresIn: process.env.JWT_EXPIRES_IN,
     },
   );
 
+const normalizeEmail = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const email = value.trim().toLowerCase();
+
+  if (email.length > 254 || !validator.isEmail(email)) {
+    return null;
+  }
+
+  return email;
+};
+
+const isValidPassword = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.trim().length >= 8 &&
+  Buffer.byteLength(value.trim(), 'utf8') <= 72;
+
+const handleError = (res: Response, operation: string) => {
+  console.error(`Ogboni operation failed: ${operation}`);
+
+  res.status(500).json({
+    success: false,
+    message: 'Something went wrong. Please try again.',
+  });
+};
+
 // ================= REGISTER =================
+
 export const registerMember = async (
   req: Request,
   res: Response,
@@ -43,29 +86,46 @@ export const registerMember = async (
       reason,
     } = req.body;
 
-    if (!username || !email || !password) {
+    const cleanEmail = normalizeEmail(email);
+
+    if (
+      typeof username !== 'string' ||
+      !username.trim() ||
+      username.trim().length > 100 ||
+      !cleanEmail
+    ) {
       res.status(400).json({
         success: false,
-        message: 'Username, email and password are required',
+        message: 'Please provide a valid username and email.',
       });
+
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidPassword(password)) {
+      res.status(400).json({
+        success: false,
+        message:
+          'Password must contain at least 8 characters and must not exceed 72 bytes.',
+      });
+
+      return;
+    }
 
     const existingUser = await OgboniMember.findOne({
-      email: cleanEmail,
+      $or: [{ email: cleanEmail }, { username: username.trim() }],
     });
 
     if (existingUser) {
       res.status(400).json({
         success: false,
-        message: 'User already exists',
+        message: 'Unable to register with these account details.',
       });
+
       return;
     }
 
-    const hashedPassword = await bcrypt.hash(password.trim(), 10);
+    const hashedPassword = await bcrypt.hash(password.trim(), 12);
 
     await OgboniMember.create({
       username: username.trim(),
@@ -94,42 +154,53 @@ export const registerMember = async (
       message: 'Application submitted successfully. Please wait for approval.',
     });
   } catch (error: any) {
-    console.error(error);
+    if (error?.code === 11000) {
+      res.status(400).json({
+        success: false,
+        message: 'Unable to register with these account details.',
+      });
 
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+      return;
+    }
+
+    handleError(res, 'registration');
   }
 };
 
 // ================= LOGIN =================
+
 export const loginMember = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const { email, password } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const password = req.body.password;
 
-    if (!email || !password) {
+    if (
+      !email ||
+      typeof password !== 'string' ||
+      !password.trim() ||
+      Buffer.byteLength(password, 'utf8') > 4096
+    ) {
       res.status(400).json({
         success: false,
-        message: 'Email and password required',
+        message: 'Please provide a valid email and password.',
       });
+
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-
     const user = await OgboniMember.findOne({
-      email: cleanEmail,
-    });
+      email,
+    }).select('+password');
 
-    if (!user) {
-      res.status(404).json({
+    if (!user || !(await bcrypt.compare(password.trim(), user.password))) {
+      res.status(401).json({
         success: false,
-        message: 'User not found',
+        message: 'Invalid email or password.',
       });
+
       return;
     }
 
@@ -138,66 +209,85 @@ export const loginMember = async (
         success: false,
         message: 'Your membership has not yet been approved.',
       });
+
       return;
     }
-
-    const isMatch = await bcrypt.compare(password.trim(), user.password);
-
-    if (!isMatch) {
-      res.status(400).json({
-        success: false,
-        message: 'Invalid credentials',
-      });
-      return;
-    }
-
-    const member = user.toObject();
-
-    delete (member as any).password;
 
     const token = signOgboniToken(user.id);
+
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
       message: 'Login successful',
       token,
-      user: member,
+      user: user.toObject(),
     });
-  } catch (error: any) {
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    handleError(res, 'login');
   }
 };
 
 // ================= GET ALL MEMBERS =================
+
 export const getAllMembers = async (
-  req: Request,
+  _req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const members = await OgboniMember.find().sort({
-      createdAt: -1,
-    });
+    const members = await OgboniMember.find()
+      .select(
+        '-password -passwordResetToken -passwordResetExpires -passwordChangedAt',
+      )
+      .sort({
+        createdAt: -1,
+      });
+
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
       members,
     });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
+  } catch {
+    handleError(res, 'get members');
+  }
+};
+
+// ================= GET REJECTED MEMBERS =================
+
+export const getRejectedMembers = async (
+  _req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    const members = await OgboniMember.find({
+      approved: { $ne: true },
+      rejectedAt: { $ne: null },
+    })
+      .select(
+        '-password -passwordResetToken -passwordResetExpires -passwordChangedAt',
+      )
+      .populate('rejectedBy', 'name email')
+      .sort({
+        rejectedAt: -1,
+      });
+
+    res.set('Cache-Control', 'no-store');
+
+    res.status(200).json({
+      success: true,
+      members,
     });
+  } catch {
+    handleError(res, 'get rejected members');
   }
 };
 
 // ================= MEMBER DIRECTORY =================
+
 export const getMemberDirectory = async (
-  req: Request,
+  _req: Request,
   res: Response,
 ): Promise<void> => {
   try {
@@ -218,254 +308,444 @@ export const getMemberDirectory = async (
       fullName: 1,
     });
 
+    res.set('Cache-Control', 'no-store');
+
     res.status(200).json({
       success: true,
       members,
     });
-  } catch (error: any) {
-    console.error('Member directory error:', error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    handleError(res, 'member directory');
   }
 };
 
 // ================= APPROVE MEMBER =================
+
 export const approveMember = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const member = await OgboniMember.findById(req.params.id);
-
-    if (!member) {
-      res.status(404).json({
+    if (!isValidObjectId(req.params.id)) {
+      res.status(400).json({
         success: false,
-        message: 'Member not found',
+        message: 'Invalid member ID.',
       });
+
       return;
     }
 
-    member.approved = true;
+    const member = await OgboniMember.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        approved: { $ne: true },
+        rejectedAt: null,
+      },
+      {
+        $set: {
+          approved: true,
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
 
-    await member.save();
+    if (!member) {
+      const existingMember = await OgboniMember.findById(req.params.id);
 
-    await sendApprovalEmail(member.email, member.fullName || member.username);
+      if (!existingMember) {
+        res.status(404).json({
+          success: false,
+          message: 'Member not found.',
+        });
+
+        return;
+      }
+
+      if (existingMember.rejectedAt) {
+        res.status(409).json({
+          success: false,
+          message:
+            'This application was previously rejected and cannot be approved through the normal approval process.',
+        });
+
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Member is already approved.',
+        member: existingMember,
+      });
+
+      return;
+    }
+
+    let emailSent = true;
+
+    try {
+      await sendApprovalEmail(member.email, member.fullName || member.username);
+    } catch {
+      emailSent = false;
+      console.error('Ogboni approval email failed');
+    }
 
     res.status(200).json({
       success: true,
-      message: 'Member approved successfully',
+      message: emailSent
+        ? 'Member approved successfully'
+        : 'Member approved, but the notification email failed.',
       member,
+      emailSent,
     });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    handleError(res, 'member approval');
   }
 };
 
 // ================= REJECT MEMBER =================
+
 export const rejectMember = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const member = await OgboniMember.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid member ID.',
+      });
+
+      return;
+    }
+
+    // Ensure the administrator is authenticated.
+    if (!req.user?._id) {
+      res.status(401).json({
+        success: false,
+        message: 'Administrator authentication required.',
+      });
+
+      return;
+    }
+
+    const member = await OgboniMember.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        approved: { $ne: true },
+        rejectedAt: null,
+      },
+      {
+        $set: {
+          rejectedAt: new Date(),
+          rejectedBy: req.user._id,
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
 
     if (!member) {
       res.status(404).json({
         success: false,
-        message: 'Member not found',
+        message: 'Pending application not found or already processed.',
       });
+
       return;
     }
 
-    await member.deleteOne();
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
-      message: 'Application rejected successfully.',
+      message: 'Application rejected and retained successfully.',
+      member,
     });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    handleError(res, 'member rejection');
   }
 };
 
 // ================= DELETE MEMBER =================
+
 export const deleteMember = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const member = await OgboniMember.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid member ID.',
+      });
+
+      return;
+    }
+
+    const member = await OgboniMember.findByIdAndDelete(req.params.id);
 
     if (!member) {
       res.status(404).json({
         success: false,
-        message: 'Member not found',
+        message: 'Member not found.',
       });
+
       return;
     }
-
-    await member.deleteOne();
 
     res.status(200).json({
       success: true,
       message: 'Member deleted successfully.',
     });
-  } catch (error: any) {
-    console.error('Delete member error:', error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    handleError(res, 'member deletion');
   }
 };
 
 // ================= UPDATE MEMBER PROFILE =================
+
 export const updateMemberProfile = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const member = await OgboniMember.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid member ID.',
+      });
+
+      return;
+    }
+
+    const protectedFields = [
+      '_id',
+      'id',
+      'approved',
+      'rejectedAt',
+      'rejectedBy',
+      'role',
+      'email',
+      'password',
+      'passwordConfirm',
+      'passwordResetToken',
+      'passwordResetExpires',
+      'passwordChangedAt',
+    ];
+
+    const invalidFields = Object.keys(req.body).some(
+      (key) =>
+        protectedFields.includes(key) ||
+        key.startsWith('$') ||
+        key.includes('.'),
+    );
+
+    if (invalidFields) {
+      res.status(400).json({
+        success: false,
+        message: 'Protected account fields cannot be modified.',
+      });
+
+      return;
+    }
+
+    const allowedFields = [
+      'fullName',
+      'phoneNumber',
+      'occupation',
+      'state',
+      'lga',
+      'city',
+      'address',
+    ];
+
+    const updates: Record<string, string> = {};
+
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) {
+        if (
+          typeof req.body[field] !== 'string' ||
+          req.body[field].length > 500
+        ) {
+          res.status(400).json({
+            success: false,
+            message: `Invalid ${field}.`,
+          });
+
+          return;
+        }
+
+        updates[field] = req.body[field].trim();
+      }
+    }
+
+    if (req.body.images?.length) {
+      updates.photo = req.body.images[0];
+    }
+
+    const member = await OgboniMember.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        approved: true,
+      },
+      {
+        $set: updates,
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
 
     if (!member) {
       res.status(404).json({
         success: false,
-        message: 'Member not found',
+        message: 'Approved member not found.',
       });
+
       return;
     }
 
-    const { fullName, phoneNumber, occupation, state, lga, city, address } =
-      req.body;
-
-    if (fullName !== undefined) member.fullName = fullName;
-    if (phoneNumber !== undefined) member.phoneNumber = phoneNumber;
-    if (occupation !== undefined) member.occupation = occupation;
-    if (state !== undefined) member.state = state;
-    if (lga !== undefined) member.lga = lga;
-    if (city !== undefined) member.city = city;
-    if (address !== undefined) member.address = address;
-
-    if (req.body.images?.length) {
-      member.photo = req.body.images[0];
-    }
-
-    await member.save();
-
-    const updatedMember = member.toObject();
-    delete (updatedMember as any).password;
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
       message: 'Profile updated successfully.',
-      user: updatedMember,
+      user: member.toObject(),
     });
-  } catch (error: any) {
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    handleError(res, 'profile update');
   }
 };
 
+// ================= PASSWORD RECOVERY RESPONSE =================
+
+const recoveryResponse = (res: Response) => {
+  res.status(200).json({
+    success: true,
+    message: 'If an account exists for this email, a reset link has been sent.',
+  });
+};
+
 // ================= FORGOT PASSWORD =================
+
 export const forgotPassword = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const { email } = req.body;
+    const email = normalizeEmail(req.body.email);
 
     if (!email) {
-      res.status(400).json({
-        success: false,
-        message: 'Email is required',
-      });
+      recoveryResponse(res);
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-
     const member = await OgboniMember.findOne({
-      email: cleanEmail,
+      email,
       approved: true,
     });
 
     if (!member) {
-      res.status(200).json({
-        success: true,
-        message:
-          'If an account exists for this email, a reset link has been sent.',
-      });
+      recoveryResponse(res);
       return;
     }
 
     const resetToken = crypto.randomBytes(32).toString('hex');
 
-    member.passwordResetToken = crypto
+    const hashedToken = crypto
       .createHash('sha256')
       .update(resetToken)
       .digest('hex');
 
-    member.passwordResetExpires = new Date(Date.now() + 30 * 60 * 1000);
-
-    await member.save();
-
-    await sendPasswordResetEmail(
-      member.email,
-      member.fullName || member.username,
-      resetToken,
+    const result = await OgboniMember.updateOne(
+      {
+        _id: member.id,
+        approved: true,
+      },
+      {
+        $set: {
+          passwordResetToken: hashedToken,
+          passwordResetExpires: new Date(Date.now() + 30 * 60 * 1000),
+        },
+      },
     );
 
-    res.status(200).json({
-      success: true,
-      message:
-        'If an account exists for this email, a reset link has been sent.',
-    });
-  } catch (error: any) {
-    console.error(error);
+    if (result.matchedCount === 0) {
+      recoveryResponse(res);
+      return;
+    }
 
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+    try {
+      await sendPasswordResetEmail(
+        member.email,
+        member.fullName || member.username,
+        resetToken,
+      );
+    } catch {
+      await OgboniMember.updateOne(
+        {
+          _id: member.id,
+          passwordResetToken: hashedToken,
+        },
+        {
+          $unset: {
+            passwordResetToken: 1,
+            passwordResetExpires: 1,
+          },
+        },
+      );
+
+      console.error('Ogboni password reset email failed');
+    }
+
+    recoveryResponse(res);
+  } catch {
+    handleError(res, 'password recovery');
   }
 };
 
 // ================= RESET PASSWORD =================
+
 export const resetPassword = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
   try {
-    const { token } = req.params;
-    const { password } = req.body;
+    const token = req.params.token;
+    const password = req.body.password;
 
-    if (!password) {
+    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
       res.status(400).json({
         success: false,
-        message: 'New password is required',
+        message: 'Password reset link is invalid or has expired.',
       });
+
+      return;
+    }
+
+    if (!isValidPassword(password)) {
+      res.status(400).json({
+        success: false,
+        message:
+          'Password must contain at least 8 characters and must not exceed 72 bytes.',
+      });
+
       return;
     }
 
     const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
 
     const member = await OgboniMember.findOne({
+      approved: true,
       passwordResetToken: hashedToken,
-      passwordResetExpires: { $gt: new Date() },
+      passwordResetExpires: {
+        $gt: new Date(),
+      },
     });
 
     if (!member) {
@@ -473,28 +753,54 @@ export const resetPassword = async (
         success: false,
         message: 'Password reset link is invalid or has expired.',
       });
+
       return;
     }
 
-    member.password = await bcrypt.hash(password.trim(), 10);
+    const hashedPassword = await bcrypt.hash(password.trim(), 12);
 
-    member.set({
-      passwordResetToken: '',
-      passwordResetExpires: new Date(0),
-    });
+    const updatedMember = await OgboniMember.findOneAndUpdate(
+      {
+        _id: member.id,
+        approved: true,
+        passwordResetToken: hashedToken,
+        passwordResetExpires: {
+          $gt: new Date(),
+        },
+      },
+      {
+        $set: {
+          password: hashedPassword,
+          passwordChangedAt: new Date(),
+        },
 
-    await member.save();
+        $unset: {
+          passwordResetToken: 1,
+          passwordResetExpires: 1,
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
+
+    if (!updatedMember) {
+      res.status(400).json({
+        success: false,
+        message: 'Password reset link is invalid or has expired.',
+      });
+
+      return;
+    }
+
+    res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
       success: true,
       message: 'Password updated successfully.',
     });
-  } catch (error: any) {
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+  } catch {
+    handleError(res, 'password reset');
   }
 };

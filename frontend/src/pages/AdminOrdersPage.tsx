@@ -85,6 +85,21 @@ interface Order {
   additionalInfo?: string;
 }
 
+const getAdminAuthConfig = () => {
+  const token = localStorage.getItem("token");
+
+  if (!token) {
+    throw new Error("Administrator login required.");
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    withCredentials: true,
+  };
+};
+
 const AdminOrdersPage = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -107,9 +122,7 @@ const AdminOrdersPage = () => {
 
       const response = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/api/order`,
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
       const receivedOrders =
@@ -156,9 +169,7 @@ const AdminOrdersPage = () => {
       const response = await axios.patch(
         `${import.meta.env.VITE_SERVER_URL}/api/order/bank-transfer/${orderId}/verify`,
         {},
-        {
-          withCredentials: true,
-        },
+        getAdminAuthConfig(),
       );
 
       const updatedOrder = response.data?.order;

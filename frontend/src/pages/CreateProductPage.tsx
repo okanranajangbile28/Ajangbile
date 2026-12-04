@@ -1,7 +1,14 @@
-import { useEffect, useState, ChangeEvent, FormEvent } from "react";
+import { useEffect, useState, useRef, ChangeEvent, FormEvent } from "react";
 import axios from "axios";
 import { Save, ImagePlus } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
+
+const API_URL = `${import.meta.env.VITE_SERVER_URL}/api/products`;
+
+const MAX_IMAGES = 4;
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const categories = [
   "Books",
@@ -16,13 +23,56 @@ const emptyForm = {
   productName: "",
   description: "",
   price: "",
-  discount: "",
+  discount: "0",
   category: "Books",
-  totalQuantity: "",
-  unit: "",
+  totalQuantity: "0",
+  unit: "piece",
   featured: false,
-  priceID: "",
 };
+
+function safeImageUrl(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > 2048) {
+    return false;
+  }
+
+  try {
+    const url = new URL(value);
+
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "res.cloudinary.com" &&
+      !url.username &&
+      !url.password &&
+      !url.port
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    switch (error.response?.status) {
+      case 400:
+        return "Invalid product information. Check all fields and images.";
+      case 401:
+        return "Your session has expired. Please log in again.";
+      case 403:
+        return "You do not have permission to manage products.";
+      case 404:
+        return "Product not found.";
+      case 413:
+        return "The uploaded images are too large.";
+      case 429:
+        return "Too many requests. Please try again later.";
+      case 502:
+      case 503:
+        return "The upload service is temporarily unavailable.";
+    }
+  }
+
+  return "Unable to complete the request. Please try again.";
+}
 
 const CreateProductPage = () => {
   const navigate = useNavigate();
@@ -30,52 +80,107 @@ const CreateProductPage = () => {
 
   const isEditMode = Boolean(id);
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(id));
+  const [saving, setSaving] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [error, setError] = useState("");
+  const [imageError, setImageError] = useState("");
 
   const [form, setForm] = useState(emptyForm);
-
   const [images, setImages] = useState<File[]>([]);
-
+  const [previews, setPreviews] = useState<string[]>([]);
   const [existingImages, setExistingImages] = useState<string[]>([]);
 
-  // LOAD PRODUCT FOR EDIT
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const submitLock = useRef(false);
+
+  // LOAD PRODUCT FOR EDITING
 
   useEffect(() => {
+    const controller = new AbortController();
+
+    setError("");
+    setImageError("");
+    setLoadFailed(false);
+    setImages([]);
+    setExistingImages([]);
+    setForm({ ...emptyForm });
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+
+    if (!id) {
+      setLoading(false);
+      return () => controller.abort();
+    }
+
     const getProduct = async () => {
-      if (!id) return;
+      setLoading(true);
 
       try {
-        setLoading(true);
+        if (!/^[a-fA-F0-9]{24}$/.test(id)) {
+          throw new Error("Invalid product ID.");
+        }
 
-        const res = await axios.get(
-          `${import.meta.env.VITE_SERVER_URL}/api/products/${id}`,
-        );
+        const res = await axios.get(`${API_URL}/${id}`, {
+          signal: controller.signal,
+        });
 
         const product = res.data.data;
 
+        if (!product || product._id !== id) {
+          throw new Error("Invalid product response.");
+        }
+
+        if (controller.signal.aborted) return;
+
         setForm({
-          productName: product.productName || "",
-          description: product.description || "",
-          price: String(product.price || ""),
-          discount: String(product.discount || ""),
+          productName: product.productName ?? "",
+          description: product.description ?? "",
+          price: String(product.price ?? ""),
+          discount: String(product.discount ?? 0),
           category: product.category || "Books",
-          totalQuantity: String(product.totalQuantity || ""),
-          unit: product.unit || "",
-          featured: product.featured || false,
-          priceID: product.priceID || "",
+          totalQuantity: String(product.totalQuantity ?? 0),
+          unit: product.unit || "piece",
+          featured: product.featured === true,
         });
 
-        setExistingImages(product.images || []);
+        setExistingImages(
+          Array.isArray(product.images)
+            ? product.images.filter(safeImageUrl)
+            : [],
+        );
       } catch (error) {
-        console.error(error);
-        alert("Unable to load product.");
+        if (controller.signal.aborted) return;
+
+        setLoadFailed(true);
+        setError(getErrorMessage(error));
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
-    getProduct();
+    void getProduct();
+
+    return () => controller.abort();
   }, [id]);
+
+  // MANAGE IMAGE PREVIEW MEMORY
+
+  useEffect(() => {
+    const urls = images.map((image) => URL.createObjectURL(image));
+
+    setPreviews(urls);
+
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [images]);
+
+  // HANDLE FORM CHANGES
 
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -87,81 +192,187 @@ const CreateProductPage = () => {
       [name]:
         type === "checkbox" ? (e.target as HTMLInputElement).checked : value,
     }));
+
+    setError("");
   };
 
+  // VALIDATE SELECTED IMAGES
+
   const handleImages = (e: ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
+    const selectedFiles = Array.from(e.target.files || []);
 
-    if (!files) return;
+    setImageError("");
+    setImages([]);
 
-    const selectedFiles = Array.from(files);
+    if (selectedFiles.length > MAX_IMAGES) {
+      setImageError("You can upload a maximum of four images.");
+      e.target.value = "";
+      return;
+    }
 
-    console.log("Selected images:", selectedFiles);
+    for (const file of selectedFiles) {
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        setImageError("Only JPEG, PNG and WebP images are allowed.");
+        e.target.value = "";
+        return;
+      }
+
+      if (file.size === 0 || file.size > MAX_IMAGE_SIZE) {
+        setImageError("Each image must be between 1 byte and 5 MB.");
+        e.target.value = "";
+        return;
+      }
+    }
 
     setImages(selectedFiles);
   };
 
+  const clearImages = () => {
+    setImages([]);
+    setImageError("");
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  // VALIDATE PRODUCT INFORMATION
+
+  const validateForm = (): string => {
+    if (!form.productName.trim() || form.productName.trim().length > 250) {
+      return "Enter a product name of up to 250 characters.";
+    }
+
+    if (!form.description.trim() || form.description.trim().length > 20000) {
+      return "Enter a description of up to 20,000 characters.";
+    }
+
+    if (!form.category.trim() || form.category.trim().length > 100) {
+      return "Select a valid product category.";
+    }
+
+    if (!form.unit.trim() || form.unit.trim().length > 100) {
+      return "Enter a valid product unit.";
+    }
+
+    const price = Number(form.price);
+    const discount = Number(form.discount);
+    const quantity = Number(form.totalQuantity);
+
+    if (
+      !/^\d+(\.\d{1,2})?$/.test(form.price.trim()) ||
+      !Number.isFinite(price) ||
+      price < 0.01 ||
+      price > 1000000
+    ) {
+      return "Enter a valid USD price between $0.01 and $1,000,000.";
+    }
+
+    if (
+      !/^\d+(\.\d+)?$/.test(form.discount.trim()) ||
+      !Number.isFinite(discount) ||
+      discount < 0 ||
+      discount > 100
+    ) {
+      return "Discount must be between 0 and 100 percent.";
+    }
+
+    if (
+      !/^\d+$/.test(form.totalQuantity.trim()) ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 0 ||
+      quantity > 1000000
+    ) {
+      return "Quantity must be a whole number between 0 and 1,000,000.";
+    }
+
+    if (imageError) {
+      return imageError;
+    }
+
+    if (!isEditMode && images.length === 0) {
+      return "Upload at least one product image.";
+    }
+
+    if (isEditMode && images.length === 0 && existingImages.length === 0) {
+      return "Upload at least one valid product image.";
+    }
+
+    return "";
+  };
+
+  // CREATE OR UPDATE PRODUCT
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
-    try {
-      setLoading(true);
+    if (submitLock.current || loading || loadFailed) return;
 
+    setError("");
+
+    const token = localStorage.getItem("token");
+
+    if (!token || !token.trim()) {
+      setError("Please log in as an administrator before continuing.");
+      return;
+    }
+
+    const validationError = validateForm();
+
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    submitLock.current = true;
+    setSaving(true);
+
+    try {
       const data = new FormData();
 
-      Object.entries(form).forEach(([key, value]) => {
-        data.append(key, String(value));
-      });
+      data.append("productName", form.productName.trim());
+      data.append("description", form.description.trim());
+      data.append("price", String(Number(form.price)));
+      data.append("discount", String(Number(form.discount)));
+      data.append("category", form.category.trim());
+      data.append("totalQuantity", String(Number(form.totalQuantity)));
+      data.append("unit", form.unit.trim());
+      data.append("featured", String(form.featured));
 
       images.forEach((image) => {
         data.append("images", image);
       });
-      console.log("FORM DATA CHECK");
 
-      for (const item of data.entries()) {
-        console.log(item[0], item[1]);
-      }
-      const token = localStorage.getItem("token");
+      const config = {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      };
 
       if (isEditMode) {
-        await axios.put(
-          `${import.meta.env.VITE_SERVER_URL}/api/products/${id}`,
-          data,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "multipart/form-data",
-            },
-          },
-        );
+        await axios.put(`${API_URL}/${id}`, data, config);
 
         alert("Product updated successfully.");
       } else {
-        await axios.post(
-          `${import.meta.env.VITE_SERVER_URL}/api/products`,
-          data,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "multipart/form-data",
-            },
-          },
-        );
+        await axios.post(API_URL, data, config);
 
         alert("Product created successfully.");
       }
 
       navigate("/admin/products");
     } catch (error) {
-      console.error(error);
-
-      alert(
-        isEditMode ? "Unable to update product." : "Unable to create product.",
-      );
+      setError(getErrorMessage(error));
     } finally {
-      setLoading(false);
+      submitLock.current = false;
+      setSaving(false);
     }
   };
+
+  const availableCategories = categories.includes(form.category)
+    ? categories
+    : [...categories, form.category];
+
+  const disabled = loading || saving || loadFailed;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-purple-50 via-white to-yellow-50 py-12 px-6">
@@ -175,7 +386,31 @@ const CreateProductPage = () => {
             Manage products for the Ajangbile Heritage store. All prices are
             entered in USD.
           </p>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => navigate("/admin/products")}
+            className="mt-5 font-semibold text-purple-900 hover:underline disabled:opacity-50"
+          >
+            Back to Products
+          </button>
         </div>
+
+        {loading && (
+          <div className="mb-6 rounded-xl bg-purple-100 p-4 text-purple-900">
+            Loading product information...
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-red-700"
+          >
+            {error}
+          </div>
+        )}
 
         <form
           onSubmit={handleSubmit}
@@ -187,125 +422,239 @@ const CreateProductPage = () => {
             </h2>
           </div>
 
-          <div className="p-10 space-y-10">
+          <fieldset
+            disabled={disabled}
+            className="p-6 md:p-10 space-y-10 disabled:opacity-60"
+          >
             <div className="grid lg:grid-cols-2 gap-8">
-              {[
-                { name: "productName", label: "Product Name" },
-                { name: "price", label: "Price (USD $)" },
-                { name: "discount", label: "Discount (%)" },
-                { name: "totalQuantity", label: "Quantity" },
-                { name: "unit", label: "Unit" },
-              ].map((field) => (
-                <div key={field.name}>
-                  <label className="block font-bold mb-2">{field.label}</label>
+              <div>
+                <label htmlFor="productName" className="block font-bold mb-2">
+                  Product Name
+                </label>
 
-                  <input
-                    name={field.name}
-                    value={form[field.name as keyof typeof form] as string}
-                    onChange={handleChange}
-                    placeholder={
-                      field.name === "price"
-                        ? "e.g. 49.99"
-                        : field.name === "discount"
-                          ? "0"
-                          : field.name === "totalQuantity"
-                            ? "100"
-                            : ""
-                    }
-                    type={
-                      field.name === "price" ||
-                      field.name === "discount" ||
-                      field.name === "totalQuantity"
-                        ? "number"
-                        : "text"
-                    }
-                    step={field.name === "price" ? "0.01" : undefined}
-                    className="w-full rounded-2xl border px-5 py-4"
-                  />
-                </div>
-              ))}
+                <input
+                  id="productName"
+                  name="productName"
+                  value={form.productName}
+                  onChange={handleChange}
+                  maxLength={250}
+                  required
+                  className="w-full rounded-2xl border px-5 py-4"
+                />
+              </div>
 
               <div>
-                <label className="block font-bold mb-2">Category</label>
+                <label htmlFor="price" className="block font-bold mb-2">
+                  Price (USD $)
+                </label>
+
+                <input
+                  id="price"
+                  name="price"
+                  type="number"
+                  min="0.01"
+                  max="1000000"
+                  step="0.01"
+                  value={form.price}
+                  onChange={handleChange}
+                  placeholder="49.99"
+                  required
+                  className="w-full rounded-2xl border px-5 py-4"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="discount" className="block font-bold mb-2">
+                  Discount (%)
+                </label>
+
+                <input
+                  id="discount"
+                  name="discount"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  value={form.discount}
+                  onChange={handleChange}
+                  required
+                  className="w-full rounded-2xl border px-5 py-4"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="totalQuantity" className="block font-bold mb-2">
+                  Stock Quantity
+                </label>
+
+                <input
+                  id="totalQuantity"
+                  name="totalQuantity"
+                  type="number"
+                  min="0"
+                  max="1000000"
+                  step="1"
+                  value={form.totalQuantity}
+                  onChange={handleChange}
+                  required
+                  className="w-full rounded-2xl border px-5 py-4"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="unit" className="block font-bold mb-2">
+                  Unit
+                </label>
+
+                <input
+                  id="unit"
+                  name="unit"
+                  value={form.unit}
+                  onChange={handleChange}
+                  maxLength={100}
+                  placeholder="piece, bottle, pack"
+                  required
+                  className="w-full rounded-2xl border px-5 py-4"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="category" className="block font-bold mb-2">
+                  Category
+                </label>
 
                 <select
+                  id="category"
                   name="category"
                   value={form.category}
                   onChange={handleChange}
+                  required
                   className="w-full rounded-2xl border px-5 py-4"
                 >
-                  {categories.map((category) => (
-                    <option key={category}>{category}</option>
+                  {availableCategories.map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
                   ))}
                 </select>
               </div>
             </div>
 
             <div>
-              <label className="block font-bold mb-2">Description</label>
+              <label htmlFor="description" className="block font-bold mb-2">
+                Description
+              </label>
 
               <textarea
+                id="description"
                 rows={6}
                 name="description"
                 value={form.description}
                 onChange={handleChange}
+                maxLength={20000}
+                required
                 className="w-full rounded-2xl border px-5 py-4"
               />
+
+              <p className="mt-2 text-sm text-gray-500">
+                {form.description.length.toLocaleString()} / 20,000 characters
+              </p>
             </div>
 
             <div>
-              <label className="block font-bold mb-2">Stripe Price ID</label>
+              <h3 className="block font-bold mb-4">Product Images</h3>
 
-              <input
-                name="priceID"
-                value={form.priceID}
-                onChange={handleChange}
-                className="w-full rounded-2xl border px-5 py-4"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold mb-4">Product Images</label>
-
-              <label className="border-2 border-dashed rounded-3xl h-64 flex flex-col justify-center items-center cursor-pointer">
+              <label className="border-2 border-dashed rounded-3xl min-h-64 p-6 flex flex-col justify-center items-center cursor-pointer">
                 <ImagePlus size={60} />
 
-                <h3 className="mt-4 text-xl font-bold">Upload Images</h3>
+                <span className="mt-4 text-xl font-bold">Upload Images</span>
+
+                <span className="mt-2 text-center text-sm text-gray-500">
+                  JPEG, PNG or WebP. Maximum four images, 5 MB each.
+                </span>
 
                 <input
-                  hidden
+                  ref={fileInputRef}
                   multiple
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   type="file"
                   onChange={handleImages}
+                  className="mt-4 max-w-full text-sm"
                 />
               </label>
-              {images.length > 0 && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
-                  {images.map((image, index) => (
-                    <img
-                      key={index}
-                      src={URL.createObjectURL(image)}
-                      alt={`Preview ${index + 1}`}
-                      className="w-full h-40 object-cover rounded-xl border"
-                    />
-                  ))}
+
+              {imageError && (
+                <p
+                  role="alert"
+                  className="mt-3 text-sm font-semibold text-red-600"
+                >
+                  {imageError}
+                </p>
+              )}
+
+              {previews.length > 0 && (
+                <div className="mt-6">
+                  <div className="flex justify-between items-center mb-4">
+                    <h4 className="font-bold text-purple-950">
+                      New Images ({previews.length}/4)
+                    </h4>
+
+                    <button
+                      type="button"
+                      onClick={clearImages}
+                      className="text-sm font-semibold text-red-600"
+                    >
+                      Remove selected images
+                    </button>
+                  </div>
+
+                  {isEditMode && (
+                    <p className="mb-4 text-sm text-amber-700">
+                      Saving these new images will replace the current product
+                      images.
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    {previews.map((url, index) => (
+                      <img
+                        key={url}
+                        src={url}
+                        alt={`New product image ${index + 1}`}
+                        className="w-full h-40 object-cover rounded-xl border"
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
+
               {existingImages.length > 0 && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-5 mt-6">
-                  {existingImages.map((img) => (
-                    <img
-                      key={img}
-                      src={img}
-                      className="h-40 w-full object-cover rounded-xl"
-                    />
-                  ))}
+                <div className="mt-6">
+                  <h4 className="font-bold mb-4 text-purple-950">
+                    Current Product Images
+                  </h4>
+
+                  <p className="mb-4 text-sm text-gray-500">
+                    Existing images will be retained if you do not upload new
+                    ones.
+                  </p>
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
+                    {existingImages.map((url, index) => (
+                      <img
+                        key={`${url}-${index}`}
+                        src={url}
+                        alt={`Current product image ${index + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="h-40 w-full object-cover rounded-xl"
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
 
-            <div className="flex items-center gap-4 bg-purple-50 rounded-2xl p-5">
+            <label className="flex items-center gap-4 bg-purple-50 rounded-2xl p-5 cursor-pointer">
               <input
                 type="checkbox"
                 name="featured"
@@ -314,21 +663,24 @@ const CreateProductPage = () => {
               />
 
               <span className="font-semibold">Featured Product</span>
-            </div>
+            </label>
 
             <button
-              disabled={loading}
-              className="flex items-center gap-3 bg-purple-900 text-white px-10 py-4 rounded-2xl font-bold"
+              type="submit"
+              disabled={disabled}
+              className="flex items-center gap-3 bg-purple-900 text-white px-10 py-4 rounded-2xl font-bold hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Save size={22} />
 
-              {loading
+              {saving
                 ? "Saving..."
-                : isEditMode
-                  ? "Update Product"
-                  : "Create Product"}
+                : loading
+                  ? "Loading..."
+                  : isEditMode
+                    ? "Update Product"
+                    : "Create Product"}
             </button>
-          </div>
+          </fieldset>
         </form>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 
 import {
   createBlog,
@@ -12,56 +13,77 @@ import {
   searchBlogs,
 } from '../controllers/blogV2Controller';
 
+import { protect, restrictTo } from '../controllers/authControllers';
+
 import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
 
 const router = express.Router();
 
+const blogWriteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'fail',
+    message: 'Too many blog modification requests. Please try again later.',
+  },
+});
+
 // ================= PUBLIC ROUTES =================
 
-// All published blogs
 router.get('/', getBlogs);
 
-// Featured blogs
 router.get('/featured', featuredBlogs);
 
-// Search blogs
 router.get('/search', searchBlogs);
 
 // ================= ADMIN ROUTES =================
 
-// Get all blogs including drafts
-router.get('/admin', getAllBlogsAdmin);
+router.get(
+  '/admin',
+  protect,
+  restrictTo('admin', 'developer'),
+  getAllBlogsAdmin,
+);
 
-// Get one blog by Mongo ID (used for editing in CMS)
+router.get(
+  '/admin/:id',
+  protect,
+  restrictTo('admin', 'developer'),
+  getBlogById,
+);
 
-// IMPORTANT: This MUST come before '/:slug'
+router.post(
+  '/',
+  protect,
+  restrictTo('admin', 'developer'),
+  blogWriteLimiter,
+  uploadPhoto(),
+  cloudUpload('blog'),
+  createBlog,
+);
 
-router.get('/admin/:id', getBlogById);
+router.patch(
+  '/:id',
+  protect,
+  restrictTo('admin', 'developer'),
+  blogWriteLimiter,
+  uploadPhoto(),
+  cloudUpload('blog'),
+  updateBlog,
+);
 
-// Create
-
-router.post('/', uploadPhoto(), cloudUpload('blog'), createBlog);
-
-// Update
-
-router.patch('/:id', uploadPhoto(), cloudUpload('blog'), updateBlog);
-
-// Delete
-
-router.delete('/:id', deleteBlog);
-
-// Create
-router.post('/', uploadPhoto(), cloudUpload('blog'), createBlog);
-
-// Update
-router.patch('/:id', uploadPhoto(), cloudUpload('blog'), updateBlog);
-
-// Delete
-router.delete('/:id', deleteBlog);
+router.delete(
+  '/:id',
+  protect,
+  restrictTo('admin', 'developer'),
+  blogWriteLimiter,
+  deleteBlog,
+);
 
 // ================= PUBLIC BLOG DETAILS =================
 
-// Get one blog by slug
 router.get('/:slug', getBlog);
 
 export default router;

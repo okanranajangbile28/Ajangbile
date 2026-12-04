@@ -57,7 +57,7 @@ export const links = [
     url: "/about",
   },
   {
-    id: 8,
+    id: 9,
     text: "Contact",
     url: "/contact",
   },

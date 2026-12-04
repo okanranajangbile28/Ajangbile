@@ -79,30 +79,6 @@ function OgboniPage() {
     loadOgboniBlogs();
   }, []);
 
-  /* =====================================================
-      TOP LOGIN BUTTON
-      Scrolls to Iledi Ajangbile section
-  ===================================================== */
-
-  const scrollToIledi = () => {
-    document.getElementById("iledi-card")?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
-  };
-
-  /* =====================================================
-      TOP APPLY NOW BUTTON
-      Scrolls to Become a Member section
-  ===================================================== */
-
-  const scrollToBecomeMember = () => {
-    document.getElementById("become-member-card")?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
-  };
-
   return (
     <div className="min-h-screen bg-purple-950 text-white pt-4 pb-16 px-4 sm:pt-10 sm:px-6">
       <div className="max-w-7xl mx-auto">
@@ -113,22 +89,20 @@ function OgboniPage() {
         {/* TOP RIGHT ACTION BUTTONS */}
         <div className="flex justify-end gap-2 mb-2 sm:gap-3 sm:mb-6">
           {/* LOGIN */}
-          <button
-            type="button"
-            onClick={scrollToIledi}
+          <Link
+            to="/ogboni-membership-check"
             className="inline-flex items-center justify-center px-2.5 py-1 text-xs sm:px-6 sm:py-2.5 sm:text-base rounded-full border-2 border-yellow-500 text-yellow-300 font-bold hover:bg-yellow-500 hover:text-purple-950 transition duration-300 shadow-lg"
           >
             Login
-          </button>
+          </Link>
 
           {/* APPLY NOW */}
-          <button
-            type="button"
-            onClick={scrollToBecomeMember}
+          <Link
+            to="/ogboni-membership-check"
             className="inline-flex items-center justify-center px-2.5 py-1 text-xs sm:px-6 sm:py-2.5 sm:text-base rounded-full bg-yellow-500 text-purple-950 font-bold hover:bg-yellow-400 transition duration-300 shadow-lg"
           >
             Apply Now
-          </button>
+          </Link>
         </div>
 
         {/* =====================================================
@@ -330,7 +304,8 @@ function OgboniPage() {
             </p>
           </div>
 
-          {/* ORIGINAL PORTAL BUTTONS */}
+          {/* ORIGINAL PORTAL CARDS */}
+          {/* Both cards now pass through the membership question page. */}
 
           <div className="grid md:grid-cols-2 gap-10">
             {/* =================================================
@@ -339,7 +314,7 @@ function OgboniPage() {
 
             <Link
               id="iledi-card"
-              to="/iledi-ajangbile"
+              to="/ogboni-membership-check"
               className="group bg-purple-900 border border-yellow-500 rounded-3xl p-10 text-center shadow-xl hover:scale-105 hover:bg-purple-800 transition duration-300"
             >
               <div className="flex justify-center mb-6">
@@ -370,7 +345,7 @@ function OgboniPage() {
 
             <Link
               id="become-member-card"
-              to="/become-member"
+              to="/ogboni-membership-check"
               className="group bg-purple-900 border border-yellow-500 rounded-3xl p-10 text-center shadow-xl hover:scale-105 hover:bg-purple-800 transition duration-300"
             >
               <div className="flex justify-center mb-6">

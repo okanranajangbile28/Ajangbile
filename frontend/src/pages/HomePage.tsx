@@ -101,7 +101,7 @@ const HomePage = () => {
         <div
           className={`
             fixed
-            bottom-4
+            bottom-12
             right-3
             sm:right-4
             z-[100]

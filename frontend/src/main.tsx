@@ -9,6 +9,7 @@ import store from "./App/store";
 import { Provider } from "react-redux";
 
 import { TranslationProvider } from "./translation/TranslationContext";
+import CookieConsent from "./components/CookieConsent";
 
 const root = ReactDOM.createRoot(
   document.getElementById("root") as HTMLElement,
@@ -19,6 +20,7 @@ root.render(
     <Provider store={store}>
       <TranslationProvider>
         <App />
+        <CookieConsent />
       </TranslationProvider>
     </Provider>
   </StrictMode>,

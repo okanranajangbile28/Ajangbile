@@ -15,7 +15,7 @@ const Product = ({
 
   return (
     <Link
-      to={`${isAdmin ? `/admin/product/${id}` : `/shop/${id}`}`}
+      to={`${isAdmin ? `/admin/products/edit/${id}` : `/shop/${id}`}`}
       className={`flex flex-col bg-[#EFEBE7] hover:bg-[rgba(75,0,130,0.87)] rounded-md overflow-hidden aspect-[297/411] w-full h-full text-[#4b0082] hover:text-white transition-colors duration-300 ${customStyle ?? ""}`}
     >
       {/* Product Image */}

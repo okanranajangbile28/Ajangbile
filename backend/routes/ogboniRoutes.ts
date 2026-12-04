@@ -1,10 +1,12 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 
 import {
   registerMember,
   loginMember,
   getAllMembers,
   getMemberDirectory,
+  getRejectedMembers,
   approveMember,
   rejectMember,
   deleteMember,
@@ -15,41 +17,111 @@ import {
 
 import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
 
+import {
+  protectOgboniMember,
+  restrictToOwnProfile,
+} from '../middleware/ogboniAuth';
+
+import { protect, restrictTo } from '../controllers/authControllers';
+
 const router = express.Router();
 
-// ================= Authentication =================
+// ================= RATE LIMITERS =================
+
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many registration attempts. Please try again later.',
+  },
+});
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many login attempts. Please try again in 15 minutes.',
+  },
+});
+
+const forgotPasswordLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many password recovery requests. Please try again later.',
+  },
+});
+
+const resetPasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many password reset attempts. Please try again later.',
+  },
+});
+
+const profileUpdateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many profile update requests. Please try again later.',
+  },
+});
+
+// ================= PUBLIC ROUTES =================
 
 router.post(
   '/signup',
+  signupLimiter,
   uploadPhoto(),
   cloudUpload('ogboni-members'),
   registerMember,
 );
 
-router.post('/login', loginMember);
+router.post('/login', loginLimiter, loginMember);
 
-// ================= Member Profile =================
+router.post('/forgot-password', forgotPasswordLimiter, forgotPassword);
+
+router.patch('/reset-password/:token', resetPasswordLimiter, resetPassword);
+
+// ================= APPROVED MEMBER ROUTES =================
+
+router.get('/directory', protectOgboniMember, getMemberDirectory);
 
 router.patch(
   '/update-profile/:id',
+  profileUpdateLimiter,
+  protectOgboniMember,
+  restrictToOwnProfile,
   uploadPhoto(),
   cloudUpload('ogboni-members'),
   updateMemberProfile,
 );
 
-// ================= Password Reset =================
+// ================= ADMINISTRATIVE ROUTES =================
 
-router.post('/forgot-password', forgotPassword);
-
-router.patch('/reset-password/:token', resetPassword);
-
-// ================= Member Directory =================
-
-router.get('/directory', getMemberDirectory);
-
-// ================= Admin =================
+router.use(protect);
+router.use(restrictTo('admin'));
 
 router.get('/members', getAllMembers);
+
+router.get('/rejected', getRejectedMembers);
 
 router.patch('/approve/:id', approveMember);
 

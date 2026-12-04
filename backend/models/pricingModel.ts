@@ -1,5 +1,9 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
+// ======================================================
+// PRICING INTERFACE
+// ======================================================
+
 export interface IPricing extends Document {
   applicationFee: number;
 
@@ -17,60 +21,83 @@ export interface IPricing extends Document {
   updatedAt: Date;
 }
 
+// ======================================================
+// SHARED PRICE VALIDATION
+// ======================================================
+
+export const MAX_PRICE = 1000000;
+
+export const isValidPrice = (value: unknown): value is number => {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= MAX_PRICE &&
+    Math.abs(value * 100 - Math.round(value * 100)) < 0.000001
+  );
+};
+
+const priceField = (defaultValue: number) => ({
+  type: Number,
+
+  required: true,
+
+  default: defaultValue,
+
+  min: 0,
+
+  max: MAX_PRICE,
+
+  validate: {
+    validator: isValidPrice,
+
+    message:
+      'Price must be a valid amount with no more than two decimal places.',
+  },
+});
+
+// ======================================================
+// PRICING SCHEMA
+// ======================================================
+
 const pricingSchema = new Schema<IPricing>(
   {
-    applicationFee: {
-      type: Number,
-      required: true,
-      default: 12,
-    },
+    applicationFee: priceField(12),
 
-    basicInitiation: {
-      type: Number,
-      required: true,
-      default: 224,
-    },
+    basicInitiation: priceField(224),
 
-    standardInitiation: {
-      type: Number,
-      required: true,
-      default: 450,
-    },
+    standardInitiation: priceField(450),
 
-    premiumInitiation: {
-      type: Number,
-      required: true,
-      default: 750,
-    },
+    premiumInitiation: priceField(750),
 
-    opeleConsultation: {
-      type: Number,
-      required: true,
-      default: 10,
-    },
+    opeleConsultation: priceField(10),
 
-    ikinConsultation: {
-      type: Number,
-      required: true,
-      default: 15,
-    },
+    ikinConsultation: priceField(15),
 
-    oneHourConsultation: {
-      type: Number,
-      required: true,
-      default: 100,
-    },
+    oneHourConsultation: priceField(100),
 
     currency: {
       type: String,
+
       enum: ['USD'],
+
       default: 'USD',
+
+      required: true,
+
+      immutable: true,
     },
   },
   {
     timestamps: true,
+
+    strict: 'throw',
   },
 );
+
+// ======================================================
+// EXPORT MODEL
+// ======================================================
 
 const Pricing = mongoose.model<IPricing>('Pricing', pricingSchema);
 

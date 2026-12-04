@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import PhoneInput from "react-phone-input-2";
+import PhoneInputModule from "react-phone-input-2";
 import "react-phone-input-2/lib/style.css";
 
+const PhoneInput =
+  (
+    PhoneInputModule as unknown as {
+      default?: typeof PhoneInputModule;
+    }
+  ).default ?? PhoneInputModule;
 const countries = [
   "Afghanistan",
   "Albania",

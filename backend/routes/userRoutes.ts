@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 
 import {
   getMe,
@@ -35,62 +36,183 @@ import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
 
 const router = express.Router();
 
-/*
-|--------------------------------------------------------------------------
-| Authentication Routes
-|--------------------------------------------------------------------------
-*/
+// ======================================================
+// LOGIN RATE LIMITER
+// ======================================================
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+
+  message: {
+    status: 'fail',
+    message: 'Too many login attempts. Please try again in 15 minutes.',
+  },
+});
+
+// ======================================================
+// ADMIN LOGIN RATE LIMITER
+// ======================================================
+
+const adminLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+
+  message: {
+    status: 'fail',
+    message: 'Too many admin login attempts. Please try again in 15 minutes.',
+  },
+});
+
+// ======================================================
+// REGISTRATION RATE LIMITER
+// ======================================================
+
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  message: {
+    status: 'fail',
+    message: 'Too many registration requests. Please try again later.',
+  },
+});
+
+// ======================================================
+// PASSWORD RECOVERY RATE LIMITER
+// ======================================================
+
+const passwordRecoveryLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  message: {
+    status: 'fail',
+    message:
+      'Too many password recovery requests. Please try again in one hour.',
+  },
+});
+
+// ======================================================
+// PASSWORD RESET RATE LIMITER
+// ======================================================
+
+const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  message: {
+    status: 'fail',
+    message: 'Too many password reset attempts. Please try again later.',
+  },
+});
+
+// ======================================================
+// PROFILE UPDATE RATE LIMITER
+// ======================================================
+
+const profileUpdateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+
+  message: {
+    status: 'fail',
+    message: 'Too many profile update requests. Please try again later.',
+  },
+});
+
+// ======================================================
+// PUBLIC AUTHENTICATION ROUTES
+// ======================================================
 
 // Normal user signup
-router.post('/signup', uploadPhoto(), cloudUpload('users'), signup);
+router.post(
+  '/signup',
+  signupLimiter,
+  uploadPhoto(),
+  cloudUpload('users'),
+  signup,
+);
 
 // Pending signup request
-router.post('/signup-request', signupRequest);
+router.post('/signup-request', signupLimiter, signupRequest);
 
 // Normal login
-router.post('/login', login);
+router.post('/login', loginLimiter, login);
 
 // Admin login
-router.post('/admin-login', adminLogin);
+router.post('/admin-login', adminLoginLimiter, adminLogin);
 
 // Admin forgot password
-router.post('/admin-forgot-password', adminForgotPassword);
+router.post(
+  '/admin-forgot-password',
+  passwordRecoveryLimiter,
+  adminForgotPassword,
+);
 
 // Logout
+// Existing GET route retained for frontend compatibility.
 router.get('/logout', logout);
 
+router.post('/logout', logout);
+
 // Forgot password
-router.post('/forgotPassword', forgotPassword);
+router.post('/forgotPassword', passwordRecoveryLimiter, forgotPassword);
 
 // Reset password
-router.patch('/resetPassword/:token', resetPassword);
+router.patch('/resetPassword/:token', passwordResetLimiter, resetPassword);
 
-/*
-|--------------------------------------------------------------------------
-| Protected User Routes
-|--------------------------------------------------------------------------
-*/
+// ======================================================
+// AUTHENTICATION REQUIRED BELOW THIS POINT
+// ======================================================
 
 router.use(protect);
 
+// ======================================================
+// PROTECTED USER ROUTES
+// ======================================================
+
+// Retrieve current user
 router.get('/me', getMe, getUser);
 
-router.patch('/updateMyPassword', updatePassword);
+// Update password
+router.patch('/updateMyPassword', passwordResetLimiter, updatePassword);
 
-router.patch('/updateMe', uploadPhoto(), cloudUpload('users'), updateMe);
+// Update profile
+router.patch(
+  '/updateMe',
+  profileUpdateLimiter,
+  uploadPhoto(),
+  cloudUpload('users'),
+  updateMe,
+);
 
+// Deactivate own account
 router.delete('/deleteMe', deleteMe);
 
-/*
-|--------------------------------------------------------------------------
-| Admin Routes
-|--------------------------------------------------------------------------
-*/
+// ======================================================
+// ADMINISTRATOR ACCESS ONLY
+// ======================================================
 
-// Only admin and developer accounts can continue
 router.use(restrictTo('admin'));
 
-// Pending signup requests
+// ======================================================
+// PENDING SIGNUP REQUESTS
+// ======================================================
 
 router.get('/signup-requests', getSignupRequests);
 
@@ -98,10 +220,16 @@ router.patch('/signup-requests/:id/approve', approveSignupRequest);
 
 router.patch('/signup-requests/:id/reject', rejectSignupRequest);
 
-// User management
+// ======================================================
+// ADMIN USER MANAGEMENT
+// ======================================================
 
 router.route('/').get(getAllUsers).post(createUser);
 
 router.route('/:id').get(getUser).patch(updateUser).delete(deleteUser);
+
+// ======================================================
+// EXPORT
+// ======================================================
 
 export default router;

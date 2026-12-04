@@ -10,6 +10,7 @@ interface Member {
   occupation: string;
   state: string;
   approved: boolean;
+  rejectedAt?: string | null;
   photo?: string;
 }
 
@@ -25,7 +26,7 @@ const OgboniAccountApplications = () => {
 
       setMembers(res.data.members || []);
     } catch (err) {
-      console.log(err);
+      console.error("Failed to fetch Ogboni account applications:", err);
     } finally {
       setLoading(false);
     }
@@ -36,14 +37,17 @@ const OgboniAccountApplications = () => {
   }, []);
 
   const approve = async (id: string) => {
+    if (!window.confirm("Approve this member application?")) return;
+
     try {
       await axios.patch(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/approve/${id}`,
       );
 
-      fetchApplications();
+      await fetchApplications();
     } catch (err) {
-      console.log(err);
+      console.error("Failed to approve member:", err);
+      window.alert("Could not approve this application. Please try again.");
     }
   };
 
@@ -55,13 +59,17 @@ const OgboniAccountApplications = () => {
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/reject/${id}`,
       );
 
-      fetchApplications();
+      await fetchApplications();
     } catch (err) {
-      console.log(err);
+      console.error("Failed to reject member:", err);
+      window.alert("Could not reject this application. Please try again.");
     }
   };
 
-  const pending = members.filter((m) => !m.approved);
+  // Rejected applications are displayed separately.
+  const pending = members.filter(
+    (member) => !member.approved && !member.rejectedAt,
+  );
 
   return (
     <div className="p-8">
@@ -124,7 +132,7 @@ const OgboniAccountApplications = () => {
                 </p>
               </div>
 
-              <div className="flex gap-4 mt-6">
+              <div className="flex flex-wrap gap-4 mt-6">
                 <button
                   onClick={() => approve(member._id)}
                   className="bg-green-600 hover:bg-green-700 text-white px-6 py-3 rounded-lg font-semibold"
