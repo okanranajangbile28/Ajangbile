@@ -578,11 +578,18 @@ export const approveApplication = async (
     // SEND APPROVAL EMAIL
     // ==========================================
 
-    await sendMembershipApprovalEmail({
-      fullName: application.fullName,
-      email: application.email,
-      applicationId: application.id,
-    });
+    let emailSent = true;
+
+    try {
+      await sendMembershipApprovalEmail({
+        fullName: application.fullName,
+        email: application.email,
+        applicationId: application.id,
+      });
+    } catch {
+      emailSent = false;
+      console.error('Membership approval email failed.');
+    }
 
     // ==========================================
     // SEND APPROVAL SMS
@@ -603,15 +610,19 @@ export const approveApplication = async (
 
     res.status(200).json({
       success: true,
-      message: 'Application approved successfully.',
+      message: emailSent
+        ? 'Application approved successfully.'
+        : 'Application approved, but the confirmation email could not be sent.',
+      emailSent,
       application,
     });
   } catch (error: any) {
-    console.error(error);
+    console.error('Membership application approval failed:', error);
 
     res.status(500).json({
       success: false,
-      message: error.message,
+      message:
+        'Unable to approve this application. Refresh the list and verify its status before retrying.',
     });
   }
 };

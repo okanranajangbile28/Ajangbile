@@ -24,6 +24,7 @@ interface ApplicationsResponse {
 interface ActionResponse {
   success?: boolean;
   message?: string;
+  emailSent?: boolean;
 }
 
 const serverUrl = import.meta.env.VITE_SERVER_URL;
@@ -356,11 +357,37 @@ const PendingApplications = () => {
         type: "success",
         message:
           action === "approve"
-            ? "Application approval completed. Check the email notification status separately if necessary."
+            ? response.data.emailSent === false
+              ? "Application approved, but the confirmation email failed. You can resend it from Approved Applicants."
+              : "Application approved successfully."
             : "Application rejected successfully.",
       });
     } catch (err: unknown) {
       setSelectedApplication(null);
+
+      if (action === "approve") {
+        try {
+          const verification = await axios.get<{
+            success?: boolean;
+            application?: { status?: string };
+          }>(`${serverUrl}/api/membership-applications/${id}`, {
+            ...getAdminAuthConfig(),
+            timeout: 15000,
+          });
+
+          if (verification.data.application?.status === "Accepted") {
+            setNotice({
+              type: "success",
+              message:
+                "Approval is confirmed in the records. Check the email notification separately if needed.",
+            });
+
+            return;
+          }
+        } catch {
+          // Keep the original failure notice when the status cannot be checked.
+        }
+      }
 
       setNotice({
         type: "error",
