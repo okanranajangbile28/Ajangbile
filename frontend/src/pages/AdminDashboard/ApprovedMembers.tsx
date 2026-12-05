@@ -83,10 +83,13 @@ const isValidId = (id: unknown): id is string => {
 };
 
 const isApproved = (application: Application): boolean => {
-  return (
-    typeof application.status === "string" &&
-    application.status.trim().toLowerCase() === "approved"
-  );
+  if (typeof application.status !== "string") {
+    return false;
+  }
+
+  const status = application.status.trim().toLowerCase();
+
+  return status === "accepted" || status === "approved";
 };
 
 const safeImageUrl = (value: unknown): string | undefined => {
