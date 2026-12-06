@@ -36,10 +36,5 @@ export const sendMail = async ({
     replyTo,
   });
 
-  console.log('================================');
-  console.log('EMAIL INFO');
-  console.log(info);
-  console.log('================================');
-
   return info;
 };

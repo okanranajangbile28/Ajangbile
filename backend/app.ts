@@ -134,6 +134,45 @@ const webhookPaths = new Set([
 const isWebhookRequest = (requestPath: string) =>
   webhookPaths.has(requestPath.toLowerCase().replace(/\/+$/, ''));
 
+// Browsers attach an Origin header to cross-site writes. CORS alone does not
+// stop a browser from sending a request, so reject state-changing API requests
+// from origins that are not allowed to use this API. Keep server-to-server
+// bearer-token clients working when they do not send an Origin header, while
+// requiring an Origin for requests authenticated by the browser JWT cookie.
+const stateChangingMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+app.use((req, res, next) => {
+  if (
+    !req.path.startsWith('/api/') ||
+    !stateChangingMethods.has(req.method) ||
+    isWebhookRequest(req.path)
+  ) {
+    return next();
+  }
+
+  const origin = req.get('origin');
+
+  if (origin && !allowedOrigins.includes(origin)) {
+    return res.status(403).json({
+      status: 'fail',
+      message: 'Request origin is not allowed.',
+    });
+  }
+
+  const hasBrowserAuthCookie = /(?:^|;\s*)(?:jwt|ajangbile\.sid)=/.test(
+    req.headers.cookie || '',
+  );
+
+  if (!origin && hasBrowserAuthCookie) {
+    return res.status(403).json({
+      status: 'fail',
+      message: 'An origin is required for browser-authenticated requests.',
+    });
+  }
+
+  return next();
+});
+
 // ======================================================
 // API RATE LIMITING
 // ======================================================

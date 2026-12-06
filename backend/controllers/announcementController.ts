@@ -24,10 +24,10 @@ export const createAnnouncement = async (req: Request, res: Response) => {
       success: true,
       announcement,
     });
-  } catch (error: any) {
+  } catch {
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to create announcement.',
     });
   }
 };
@@ -47,10 +47,10 @@ export const getAnnouncements = async (req: Request, res: Response) => {
       success: true,
       announcements,
     });
-  } catch (error: any) {
+  } catch {
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to load announcements.',
     });
   }
 };
@@ -103,10 +103,10 @@ export const updateAnnouncement = async (req: Request, res: Response) => {
       success: true,
       announcement,
     });
-  } catch (error: any) {
+  } catch {
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to update announcement.',
     });
   }
 };
@@ -122,10 +122,10 @@ export const deleteAnnouncement = async (req: Request, res: Response) => {
     res.status(200).json({
       success: true,
     });
-  } catch (error: any) {
+  } catch {
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to delete announcement.',
     });
   }
 };

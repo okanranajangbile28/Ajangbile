@@ -43,9 +43,34 @@ interface AnalyticsReport {
   };
 }
 
+interface GoogleAnalyticsReport {
+  configured: boolean;
+  range?: {
+    days: number;
+    from: string;
+    to: string;
+  };
+  totals?: {
+    activeUsers: number;
+    sessions: number;
+    pageViews: number;
+    engagementRate: number;
+  };
+  topPages?: {
+    path: string;
+    views: number;
+  }[];
+}
+
 const API_URL = import.meta.env.VITE_SERVER_URL;
 
 const formatNumber = (value: number) => new Intl.NumberFormat().format(value);
+
+const formatPercentage = (value: number) =>
+  new Intl.NumberFormat(undefined, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  }).format(value);
 
 const formatEventName = (value: string) =>
   value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -53,8 +78,12 @@ const formatEventName = (value: string) =>
 const Analytics = () => {
   const [days, setDays] = useState(30);
   const [report, setReport] = useState<AnalyticsReport | null>(null);
+  const [googleReport, setGoogleReport] =
+    useState<GoogleAnalyticsReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [googleLoading, setGoogleLoading] = useState(true);
   const [error, setError] = useState("");
+  const [googleError, setGoogleError] = useState("");
 
   const loadAnalytics = useCallback(async () => {
     try {
@@ -95,9 +124,52 @@ const Analytics = () => {
     }
   }, [days]);
 
+  const loadGoogleAnalytics = useCallback(async () => {
+    try {
+      setGoogleLoading(true);
+      setGoogleError("");
+
+      const response = await axios.get(
+        `${API_URL}/api/analytics/google-report`,
+        {
+          params: { days },
+          withCredentials: true,
+        },
+      );
+
+      if (response.data?.status !== "success" || !response.data?.data) {
+        throw new Error("The Google Analytics report could not be loaded.");
+      }
+
+      setGoogleReport(response.data.data as GoogleAnalyticsReport);
+    } catch (err: unknown) {
+      console.error("Google Analytics report error:", err);
+
+      if (axios.isAxiosError<{ message?: string }>(err)) {
+        const status = err.response?.status;
+        const serverMessage = err.response?.data?.message;
+
+        setGoogleError(
+          status === 401 || status === 403
+            ? "Your admin session may have expired. Please sign in again."
+            : serverMessage || "Unable to load Google Analytics. Please try again.",
+        );
+      } else {
+        setGoogleError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load Google Analytics. Please try again.",
+        );
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
+  }, [days]);
+
   useEffect(() => {
     void loadAnalytics();
-  }, [loadAnalytics]);
+    void loadGoogleAnalytics();
+  }, [loadAnalytics, loadGoogleAnalytics]);
 
   const dailyTotals = (report?.daily ?? []).reduce<
     { day: string; count: number }[]
@@ -183,11 +255,17 @@ const Analytics = () => {
 
           <button
             type="button"
-            onClick={() => void loadAnalytics()}
-            disabled={loading}
+            onClick={() => {
+              void loadAnalytics();
+              void loadGoogleAnalytics();
+            }}
+            disabled={loading || googleLoading}
             className="flex items-center gap-2 bg-purple-950 text-white px-4 py-3 rounded-lg hover:bg-purple-800 disabled:opacity-50"
           >
-            <RefreshCw size={17} className={loading ? "animate-spin" : ""} />
+            <RefreshCw
+              size={17}
+              className={loading || googleLoading ? "animate-spin" : ""}
+            />
             Refresh
           </button>
         </div>
@@ -246,6 +324,122 @@ const Analytics = () => {
               );
             })}
           </div>
+
+          {/* Google Analytics 4 */}
+          <section className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-6">
+            <div>
+              <h2 className="text-xl font-bold text-gray-900">
+                Google Analytics 4
+              </h2>
+              <p className="text-sm text-gray-500 mt-1">
+                GA4 traffic reports for the selected period.
+              </p>
+            </div>
+
+            {googleLoading && !googleReport && (
+              <p className="text-gray-500">Loading Google Analytics data...</p>
+            )}
+
+            {googleError && (
+              <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl">
+                <p>{googleError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadGoogleAnalytics()}
+                  className="mt-2 font-semibold underline"
+                >
+                  Try again
+                </button>
+              </div>
+            )}
+
+            {googleReport && !googleReport.configured && (
+              <div className="bg-purple-50 border border-purple-100 text-purple-950 p-4 rounded-xl">
+                Google Analytics reporting is not connected to the admin yet.
+              </div>
+            )}
+
+            {googleReport?.configured && googleReport.totals && (
+              <>
+                {googleReport.range && (
+                  <p className="text-sm text-gray-500">
+                    Reporting period: <strong>{googleReport.range.from}</strong>{" "}
+                    to <strong>{googleReport.range.to}</strong>
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+                  {[
+                    {
+                      title: "Active Users",
+                      value: formatNumber(googleReport.totals.activeUsers),
+                    },
+                    {
+                      title: "Sessions",
+                      value: formatNumber(googleReport.totals.sessions),
+                    },
+                    {
+                      title: "Page Views",
+                      value: formatNumber(googleReport.totals.pageViews),
+                    },
+                    {
+                      title: "Engagement Rate",
+                      value: formatPercentage(
+                        googleReport.totals.engagementRate,
+                      ),
+                    },
+                  ].map((metric) => (
+                    <div
+                      key={metric.title}
+                      className="rounded-xl border border-gray-200 p-5"
+                    >
+                      <p className="text-2xl font-bold text-purple-950">
+                        {metric.value}
+                      </p>
+                      <p className="text-sm font-semibold text-gray-700 mt-1">
+                        {metric.title}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900 mb-4">
+                    Top Pages in Google Analytics
+                  </h3>
+
+                  {googleReport.topPages?.length ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left">
+                        <thead>
+                          <tr className="border-b text-gray-500 text-sm">
+                            <th className="py-3 pr-4">Page</th>
+                            <th className="py-3 text-right">Views</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {googleReport.topPages.map((page) => (
+                            <tr key={page.path} className="border-b last:border-0">
+                              <td className="py-4 pr-4 text-gray-800 break-all">
+                                {page.path}
+                              </td>
+                              <td className="py-4 text-right font-semibold text-purple-950">
+                                {formatNumber(page.views)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-gray-500">
+                      No Google Analytics page views were recorded in this period.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
 
           {/* Daily activity */}
           <section className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">

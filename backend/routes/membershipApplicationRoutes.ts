@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 
 import {
   createApplication,
@@ -26,6 +27,28 @@ import { protect, restrictTo } from '../controllers/authControllers';
 
 const router = express.Router();
 
+const applicationSubmissionLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'fail',
+    message: 'Too many application submissions. Please try again later.',
+  },
+});
+
+const receiptSubmissionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    status: 'fail',
+    message: 'Too many payment receipt submissions. Please try again later.',
+  },
+});
+
 // ==========================================
 // PUBLIC
 // ==========================================
@@ -33,6 +56,7 @@ const router = express.Router();
 // Submit Membership Application
 router.post(
   '/',
+  applicationSubmissionLimiter,
   multiplePhotos([
     {
       name: 'passportPhoto',
@@ -49,6 +73,7 @@ router.post(
 // Submit Application Fee by Bank Transfer
 router.post(
   '/application-fee/bank-transfer',
+  receiptSubmissionLimiter,
   multiplePhotos([
     {
       name: 'applicationFeeReceipt',

@@ -1,7 +1,37 @@
 import { Request, Response } from 'express';
+import { google } from 'googleapis';
 import WebsiteAnalytics from '../models/WebsiteAnalytics';
 import catchAsync from '../utils/catchAsync';
 import AppError from '../utils/appError';
+
+interface GoogleAnalyticsReportData {
+  range: {
+    days: number;
+    from: string;
+    to: string;
+  };
+  totals: {
+    activeUsers: number;
+    sessions: number;
+    pageViews: number;
+    engagementRate: number;
+  };
+  topPages: {
+    path: string;
+    views: number;
+  }[];
+}
+
+const googleAnalyticsReportCache = new Map<
+  string,
+  { expiresAt: number; data: GoogleAnalyticsReportData }
+>();
+
+const toAnalyticsNumber = (value: string | null | undefined): number => {
+  const parsed = Number(value ?? 0);
+
+  return Number.isFinite(parsed) ? parsed : 0;
+};
 
 const allowedEvents = new Set([
   'page_view',
@@ -263,5 +293,175 @@ export const getWebsiteAnalytics = catchAsync(
         },
       },
     });
+  },
+);
+
+// ======================================================
+// GOOGLE ANALYTICS 4 ADMIN REPORT
+// ======================================================
+
+export const getGoogleAnalyticsReport = catchAsync(
+  async (req: Request, res: Response) => {
+    const requestedDays = Number(req.query.days ?? 30);
+    const days =
+      Number.isInteger(requestedDays) &&
+      requestedDays >= 1 &&
+      requestedDays <= 365
+        ? requestedDays
+        : 30;
+
+    const propertyId = process.env.GA4_PROPERTY_ID?.trim();
+    const serviceAccountJson = process.env.GA4_SERVICE_ACCOUNT_JSON;
+
+    res.set('Cache-Control', 'no-store');
+
+    if (!propertyId || !serviceAccountJson) {
+      res.status(200).json({
+        status: 'success',
+        data: { configured: false },
+      });
+
+      return;
+    }
+
+    if (!/^\d+$/.test(propertyId)) {
+      res.status(503).json({
+        status: 'error',
+        message: 'Google Analytics is not configured correctly.',
+      });
+
+      return;
+    }
+
+    const cacheKey = `${propertyId}:${days}`;
+    const cachedReport = googleAnalyticsReportCache.get(cacheKey);
+
+    if (cachedReport && cachedReport.expiresAt > Date.now()) {
+      res.status(200).json({
+        status: 'success',
+        data: { configured: true, ...cachedReport.data },
+      });
+
+      return;
+    }
+
+    let credentials: {
+      type?: string;
+      project_id?: string;
+      client_email: string;
+      private_key: string;
+    };
+
+    try {
+      const parsed: unknown = JSON.parse(serviceAccountJson);
+
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !('client_email' in parsed) ||
+        typeof parsed.client_email !== 'string' ||
+        !('private_key' in parsed) ||
+        typeof parsed.private_key !== 'string'
+      ) {
+        throw new Error('Invalid Google service account configuration.');
+      }
+
+      credentials = parsed as typeof credentials;
+    } catch {
+      res.status(503).json({
+        status: 'error',
+        message: 'Google Analytics is not configured correctly.',
+      });
+
+      return;
+    }
+
+    const end = new Date();
+    end.setUTCHours(0, 0, 0, 0);
+    end.setUTCDate(end.getUTCDate() - 1);
+
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - (days - 1));
+
+    const from = start.toISOString().slice(0, 10);
+    const to = end.toISOString().slice(0, 10);
+
+    try {
+      const auth = new google.auth.GoogleAuth({
+        credentials,
+        scopes: ['https://www.googleapis.com/auth/analytics.readonly'],
+      });
+
+      const analyticsData = google.analyticsdata({
+        version: 'v1beta',
+        auth,
+      });
+
+      const property = `properties/${propertyId}`;
+      const dateRanges = [{ startDate: from, endDate: to }];
+
+      const [overviewResponse, pagesResponse] = await Promise.all([
+        analyticsData.properties.runReport({
+          property,
+          requestBody: {
+            dateRanges,
+            metrics: [
+              { name: 'activeUsers' },
+              { name: 'sessions' },
+              { name: 'screenPageViews' },
+              { name: 'engagementRate' },
+            ],
+          },
+        }),
+        analyticsData.properties.runReport({
+          property,
+          requestBody: {
+            dateRanges,
+            dimensions: [{ name: 'pagePath' }],
+            metrics: [{ name: 'screenPageViews' }],
+            orderBys: [
+              {
+                metric: { metricName: 'screenPageViews' },
+                desc: true,
+              },
+            ],
+            limit: '10',
+          },
+        }),
+      ]);
+
+      const metrics = overviewResponse.data.rows?.[0]?.metricValues ?? [];
+      const data: GoogleAnalyticsReportData = {
+        range: { days, from, to },
+        totals: {
+          activeUsers: toAnalyticsNumber(metrics[0]?.value),
+          sessions: toAnalyticsNumber(metrics[1]?.value),
+          pageViews: toAnalyticsNumber(metrics[2]?.value),
+          engagementRate: toAnalyticsNumber(metrics[3]?.value),
+        },
+        topPages: (pagesResponse.data.rows ?? []).map((row) => ({
+          path: row.dimensionValues?.[0]?.value ?? '/',
+          views: toAnalyticsNumber(row.metricValues?.[0]?.value),
+        })),
+      };
+
+      googleAnalyticsReportCache.set(cacheKey, {
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        data,
+      });
+
+      res.status(200).json({
+        status: 'success',
+        data: { configured: true, ...data },
+      });
+    } catch {
+      console.error('Google Analytics report request failed.');
+
+      res.status(503).json({
+        status: 'error',
+        message:
+          'Google Analytics data is unavailable. Verify the Data API is enabled and the service account has Viewer access to the property.',
+      });
+    }
   },
 );

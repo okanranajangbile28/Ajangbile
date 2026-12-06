@@ -22,8 +22,8 @@ const Privacy = () => {
     {
       title: "3. Google Analytics and Cookies",
       content: [
-        "Our website is preparing to use Google Analytics 4, a website analytics service provided by Google, to help us understand website traffic, popular pages, visitor engagement, and approximate geographic locations.",
-        "Where consent is required, optional analytics tracking will only be activated after you give permission. You will be able to reject optional analytics cookies and change your preferences.",
+        "We use Google Analytics 4, a website analytics service provided by Google, to understand website traffic, popular pages, and visitor engagement.",
+        "Optional Google Analytics tracking is activated only after you accept analytics cookies. You can reject analytics cookies or change your preference using Cookie Settings on the website.",
         "Analytics information may be processed by Google in accordance with its applicable privacy terms.",
       ],
     },

@@ -19,6 +19,21 @@ interface AnnouncementForm {
   image: File | null;
 }
 
+const getAdminAuthConfig = () => {
+  const token = localStorage.getItem('token');
+
+  if (!token) {
+    throw new Error('Administrator login required.');
+  }
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    withCredentials: true,
+  };
+};
+
 const Announcements = () => {
   const SERVER_URL = import.meta.env.VITE_SERVER_URL;
 
@@ -113,18 +128,26 @@ const Announcements = () => {
       }
 
       if (editingId) {
+        const authConfig = getAdminAuthConfig();
+
         await axios.patch(
           `${SERVER_URL}/api/announcements/${editingId}`,
           formData,
           {
+            ...authConfig,
             headers: {
+              ...authConfig.headers,
               "Content-Type": "multipart/form-data",
             },
           },
         );
       } else {
+        const authConfig = getAdminAuthConfig();
+
         await axios.post(`${SERVER_URL}/api/announcements`, formData, {
+          ...authConfig,
           headers: {
+            ...authConfig.headers,
             "Content-Type": "multipart/form-data",
           },
         });
@@ -166,7 +189,10 @@ const Announcements = () => {
     if (!confirmDelete) return;
 
     try {
-      await axios.delete(`${SERVER_URL}/api/announcements/${id}`);
+      await axios.delete(
+        `${SERVER_URL}/api/announcements/${id}`,
+        getAdminAuthConfig(),
+      );
 
       fetchAnnouncements();
     } catch (error) {
@@ -178,7 +204,7 @@ const Announcements = () => {
     try {
       await axios.patch(`${SERVER_URL}/api/announcements/${id}`, {
         pinned: !pinned,
-      });
+      }, getAdminAuthConfig());
 
       fetchAnnouncements();
     } catch (error) {
@@ -190,7 +216,7 @@ const Announcements = () => {
     try {
       await axios.patch(`${SERVER_URL}/api/announcements/${id}`, {
         active: !active,
-      });
+      }, getAdminAuthConfig());
 
       fetchAnnouncements();
     } catch (error) {
