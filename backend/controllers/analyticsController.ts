@@ -20,6 +20,11 @@ interface GoogleAnalyticsReportData {
     path: string;
     views: number;
   }[];
+  realtime: {
+    available: boolean;
+    activeUsers: number;
+    pageViews: number;
+  };
 }
 
 const googleAnalyticsReportCache = new Map<
@@ -421,37 +426,55 @@ export const getGoogleAnalyticsReport = catchAsync(
         },
       ];
 
-      const [overviewResponse, pagesResponse] = await Promise.all([
-        analyticsData.properties.runReport({
-          property,
-          requestBody: {
-            dateRanges,
-            metrics: [
-              { name: 'activeUsers' },
-              { name: 'sessions' },
-              { name: 'screenPageViews' },
-              { name: 'engagementRate' },
-            ],
-          },
-        }),
-        analyticsData.properties.runReport({
-          property,
-          requestBody: {
-            dateRanges,
-            dimensions: [{ name: 'pagePath' }],
-            metrics: [{ name: 'screenPageViews' }],
-            orderBys: [
-              {
-                metric: { metricName: 'screenPageViews' },
-                desc: true,
+      const [overviewResponse, pagesResponse, realtimeResponse] =
+        await Promise.all([
+          analyticsData.properties.runReport({
+            property,
+            requestBody: {
+              dateRanges,
+              metrics: [
+                { name: 'activeUsers' },
+                { name: 'sessions' },
+                { name: 'screenPageViews' },
+                { name: 'engagementRate' },
+              ],
+            },
+          }),
+          analyticsData.properties.runReport({
+            property,
+            requestBody: {
+              dateRanges,
+              dimensions: [{ name: 'pagePath' }],
+              metrics: [{ name: 'screenPageViews' }],
+              orderBys: [
+                {
+                  metric: { metricName: 'screenPageViews' },
+                  desc: true,
+                },
+              ],
+              limit: '10',
+            },
+          }),
+          analyticsData.properties
+            .runRealtimeReport({
+              property,
+              requestBody: {
+                minuteRanges: [{ startMinutesAgo: 29, endMinutesAgo: 0 }],
+                metrics: [
+                  { name: 'activeUsers' },
+                  { name: 'screenPageViews' },
+                ],
               },
-            ],
-            limit: '10',
-          },
-        }),
-      ]);
+            })
+            .catch(() => {
+              console.error('Google Analytics realtime report request failed.');
+              return null;
+            }),
+        ]);
 
       const metrics = overviewResponse.data.rows?.[0]?.metricValues ?? [];
+      const realtimeMetrics =
+        realtimeResponse?.data.rows?.[0]?.metricValues ?? [];
       const timeZone = overviewResponse.data.metadata?.timeZone || 'UTC';
       const to = dateInTimeZone(new Date(), timeZone);
       const from = addCalendarDays(to, -(days - 1));
@@ -467,10 +490,15 @@ export const getGoogleAnalyticsReport = catchAsync(
           path: row.dimensionValues?.[0]?.value ?? '/',
           views: toAnalyticsNumber(row.metricValues?.[0]?.value),
         })),
+        realtime: {
+          available: Boolean(realtimeResponse),
+          activeUsers: toAnalyticsNumber(realtimeMetrics[0]?.value),
+          pageViews: toAnalyticsNumber(realtimeMetrics[1]?.value),
+        },
       };
 
       googleAnalyticsReportCache.set(cacheKey, {
-        expiresAt: Date.now() + 5 * 60 * 1000,
+        expiresAt: Date.now() + 60 * 1000,
         data,
       });
 

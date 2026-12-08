@@ -60,6 +60,11 @@ interface GoogleAnalyticsReport {
     path: string;
     views: number;
   }[];
+  realtime?: {
+    available: boolean;
+    activeUsers: number;
+    pageViews: number;
+  };
 }
 
 const API_URL = import.meta.env.VITE_SERVER_URL;
@@ -367,6 +372,40 @@ const Analytics = () => {
                     Reporting period: <strong>{googleReport.range.from}</strong>{" "}
                     to <strong>{googleReport.range.to}</strong>
                   </p>
+                )}
+
+                {googleReport.realtime && (
+                  <div className="rounded-xl border border-purple-100 bg-purple-50 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold text-purple-950">
+                        Live activity
+                      </h3>
+                      <span className="text-sm text-purple-800">
+                        Last 30 minutes
+                      </span>
+                    </div>
+                    {googleReport.realtime.available ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <p className="text-sm text-gray-700">
+                          <strong>
+                            {formatNumber(googleReport.realtime.activeUsers)}
+                          </strong>{" "}
+                          active users
+                        </p>
+                        <p className="text-sm text-gray-700">
+                          <strong>
+                            {formatNumber(googleReport.realtime.pageViews)}
+                          </strong>{" "}
+                          page views
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-700">
+                        Live activity is temporarily unavailable. Historical
+                        reports can still load.
+                      </p>
+                    )}
+                  </div>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
