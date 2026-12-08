@@ -332,7 +332,8 @@ const Analytics = () => {
                 Google Analytics 4
               </h2>
               <p className="text-sm text-gray-500 mt-1">
-                GA4 traffic reports for the selected period.
+                GA4 traffic reports for the selected period. Recent visits can
+                take several hours to appear after they show in Realtime.
               </p>
             </div>
 

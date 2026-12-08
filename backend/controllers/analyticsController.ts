@@ -33,6 +33,30 @@ const toAnalyticsNumber = (value: string | null | undefined): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const dateInTimeZone = (date: Date, timeZone: string): string => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, part.value]),
+  );
+
+  return `${values.year}-${values.month}-${values.day}`;
+};
+
+const addCalendarDays = (date: string, days: number): string => {
+  const [year, month, day] = date.split('-').map(Number);
+
+  return new Date(Date.UTC(year, month - 1, day + days))
+    .toISOString()
+    .slice(0, 10);
+};
+
 const allowedEvents = new Set([
   'page_view',
   'blog_view',
@@ -376,16 +400,6 @@ export const getGoogleAnalyticsReport = catchAsync(
       return;
     }
 
-    const end = new Date();
-    end.setUTCHours(0, 0, 0, 0);
-    end.setUTCDate(end.getUTCDate() - 1);
-
-    const start = new Date(end);
-    start.setUTCDate(start.getUTCDate() - (days - 1));
-
-    const from = start.toISOString().slice(0, 10);
-    const to = end.toISOString().slice(0, 10);
-
     try {
       const auth = new google.auth.GoogleAuth({
         credentials,
@@ -398,7 +412,14 @@ export const getGoogleAnalyticsReport = catchAsync(
       });
 
       const property = `properties/${propertyId}`;
-      const dateRanges = [{ startDate: from, endDate: to }];
+      // Relative dates are resolved in the GA4 property's reporting timezone.
+      // Include today so recently collected traffic can appear in the admin report.
+      const dateRanges = [
+        {
+          startDate: days === 1 ? 'today' : `${days - 1}daysAgo`,
+          endDate: 'today',
+        },
+      ];
 
       const [overviewResponse, pagesResponse] = await Promise.all([
         analyticsData.properties.runReport({
@@ -431,6 +452,9 @@ export const getGoogleAnalyticsReport = catchAsync(
       ]);
 
       const metrics = overviewResponse.data.rows?.[0]?.metricValues ?? [];
+      const timeZone = overviewResponse.data.metadata?.timeZone || 'UTC';
+      const to = dateInTimeZone(new Date(), timeZone);
+      const from = addCalendarDays(to, -(days - 1));
       const data: GoogleAnalyticsReportData = {
         range: { days, from, to },
         totals: {
