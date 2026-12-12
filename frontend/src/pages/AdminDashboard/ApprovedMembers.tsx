@@ -41,6 +41,9 @@ interface Application {
   paymentReference?: string;
   paymentMethod?: string;
   paymentDate?: string;
+  bankTransferStatus?: string;
+  bankTransferReference?: string;
+  bankTransferReceipt?: string;
 
   initiationPackage?: "Basic" | "Standard" | "Premium";
 
@@ -131,6 +134,21 @@ const formatAmount = (amount: unknown): string => {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(amount);
+};
+
+const formatInitiationAmount = (application: Application): string => {
+  const hasSubmittedBankTransfer = Boolean(
+    application.bankTransferStatus &&
+      (application.paymentMethod === "bank_transfer" ||
+        application.bankTransferReference ||
+        application.bankTransferReceipt),
+  );
+
+  if (application.paymentStatus !== "Paid" && !hasSubmittedBankTransfer) {
+    return "—";
+  }
+
+  return formatAmount(application.paymentAmount);
 };
 
 const formatDate = (value?: string, includeTime = false): string => {
@@ -840,7 +858,7 @@ const ApprovedMembers = () => {
 
                         <StatusItem
                           label="Recorded Amount"
-                          value={formatAmount(app.paymentAmount)}
+                          value={formatInitiationAmount(app)}
                         />
 
                         <StatusItem
@@ -1263,7 +1281,7 @@ const ApprovedMembers = () => {
 
                   <Detail
                     label="Recorded Amount"
-                    value={formatAmount(selectedMember.paymentAmount)}
+                    value={formatInitiationAmount(selectedMember)}
                   />
 
                   <Detail

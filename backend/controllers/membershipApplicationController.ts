@@ -906,9 +906,31 @@ export const getApprovedApplications = async (
       initiationDate: 1,
     });
 
+    const visibleApplications = applications.map((application) => {
+      const hasBankTransferRecord = Boolean(
+        application.bankTransferStatus &&
+          (application.paymentMethod === 'bank_transfer' ||
+            application.bankTransferReference ||
+            application.bankTransferReceipt),
+      );
+
+      if (application.paymentStatus === 'Paid' || hasBankTransferRecord) {
+        return application;
+      }
+
+      const normalizedApplication = application.toObject();
+      normalizedApplication.initiationPackage = undefined;
+      normalizedApplication.paymentAmount = undefined;
+      normalizedApplication.paymentMethod = undefined;
+      normalizedApplication.paymentReference = undefined;
+      normalizedApplication.paymentDate = undefined;
+
+      return normalizedApplication;
+    });
+
     res.status(200).json({
       success: true,
-      applications,
+      applications: visibleApplications,
     });
   } catch (error: any) {
     console.error(error);

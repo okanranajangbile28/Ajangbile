@@ -23,12 +23,17 @@ const {
   validatePaidCheckoutSession,
 } = require('../dist/services/stripeCheckoutValidation');
 const {
+  initializeInitiationPayment,
   processMembershipCheckout,
 } = require('../dist/controllers/paymentController');
 const InitiationReceiptMailer = require('../dist/utils/sendEmail');
 const {
+  getAllInitiationPayments,
   verifyInitiationBankTransfer,
 } = require('../dist/controllers/adminInitiationPaymentController');
+const {
+  getApprovedApplications,
+} = require('../dist/controllers/membershipApplicationController');
 const {
   processCompletedConsultationCheckout,
   bankTransferConsultation,
@@ -371,6 +376,221 @@ test('records membership initiation once and does not approve the applicant', as
     receiptRequests[0].idempotencyKey,
     receiptRequests[1].idempotencyKey,
   );
+});
+
+test('does not save a selected initiation package before Stripe confirms payment', async (t) => {
+  const originalFindById = MembershipApplication.findById;
+  const originalPricingFindOne = Pricing.findOne;
+  const originalCreate = stripeSessionsPrototype.create;
+  const application = {
+    _id: '64b000000000000000000004',
+    status: 'Accepted',
+    paymentStatus: 'Pending',
+    saveCalls: 0,
+    async save() {
+      this.saveCalls += 1;
+    },
+  };
+  let checkoutParameters;
+
+  t.after(() => {
+    MembershipApplication.findById = originalFindById;
+    Pricing.findOne = originalPricingFindOne;
+    stripeSessionsPrototype.create = originalCreate;
+  });
+
+  MembershipApplication.findById = async () => application;
+  Pricing.findOne = async () => ({
+    basicInitiation: 224,
+    standardInitiation: 450,
+    premiumInitiation: 750,
+  });
+  stripeSessionsPrototype.create = async (parameters) => {
+    checkoutParameters = parameters;
+    return {
+      id: 'cs_test_unpaid_initiation',
+      url: 'https://checkout.stripe.com/test-unpaid-initiation',
+    };
+  };
+
+  const response = {
+    code: 200,
+    redirectUrl: undefined,
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json(payload) {
+      this.payload = payload;
+      return this;
+    },
+    redirect(url) {
+      this.redirectUrl = url;
+      return this;
+    },
+  };
+
+  await initializeInitiationPayment(
+    {
+      query: {
+        applicationId: String(application._id),
+        packageName: 'Standard',
+      },
+    },
+    response,
+  );
+
+  assert.equal(response.code, 200);
+  assert.equal(
+    response.redirectUrl,
+    'https://checkout.stripe.com/test-unpaid-initiation',
+  );
+  assert.equal(checkoutParameters.metadata.packageName, 'Standard');
+  assert.equal(application.initiationPackage, undefined);
+  assert.equal(application.paymentAmount, undefined);
+  assert.equal(application.saveCalls, 0);
+});
+
+test('admin initiation payments query keeps confirmed payments and submitted transfers only', async (t) => {
+  const originalFind = MembershipApplication.find;
+  let receivedFilter;
+
+  t.after(() => {
+    MembershipApplication.find = originalFind;
+  });
+
+  MembershipApplication.find = (filter) => {
+    receivedFilter = filter;
+    return {
+      sort() {
+        return {
+          lean: async () => [
+            {
+              _id: 'paid-initiation',
+              paymentStatus: 'Paid',
+              initiationPackage: 'Basic',
+              paymentAmount: 224,
+            },
+            {
+              _id: 'pending-bank-transfer',
+              paymentStatus: 'Pending',
+              initiationPackage: 'Standard',
+              paymentAmount: 450,
+              paymentMethod: 'bank_transfer',
+              bankTransferStatus: 'Pending',
+              bankTransferReceipt: 'https://receipt.example.invalid/bank.jpg',
+            },
+          ],
+        };
+      },
+    };
+  };
+
+  const response = {
+    code: 200,
+    payload: undefined,
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json(payload) {
+      this.payload = payload;
+      return this;
+    },
+  };
+
+  await getAllInitiationPayments({}, response);
+
+  assert.equal(response.code, 200);
+  assert.equal(response.payload.count, 2);
+  assert.deepEqual(receivedFilter, {
+    initiationPackage: { $in: ['Basic', 'Standard', 'Premium'] },
+    $or: [
+      { paymentStatus: 'Paid' },
+      {
+        bankTransferStatus: { $in: ['Pending', 'Verified', 'Rejected'] },
+        $or: [
+          { paymentMethod: 'bank_transfer' },
+          { bankTransferReference: { $exists: true, $ne: '' } },
+          { bankTransferReceipt: { $exists: true, $ne: '' } },
+        ],
+      },
+    ],
+  });
+});
+
+test('approved applicants do not expose legacy unpaid Stripe selections as records', async (t) => {
+  const originalFind = MembershipApplication.find;
+
+  t.after(() => {
+    MembershipApplication.find = originalFind;
+  });
+
+  const staleUnpaidStripeSelection = {
+    _id: 'legacy-unpaid-stripe',
+    status: 'Accepted',
+    paymentStatus: 'Pending',
+    paymentMethod: 'stripe',
+    paymentReference: 'cs_test_abandoned',
+    initiationPackage: 'Basic',
+    paymentAmount: 224,
+    toObject() {
+      const { toObject, ...plainApplication } = this;
+      return plainApplication;
+    },
+  };
+  const paidStripePayment = {
+    _id: 'paid-stripe-initiation',
+    status: 'Accepted',
+    paymentStatus: 'Paid',
+    paymentMethod: 'stripe',
+    initiationPackage: 'Premium',
+    paymentAmount: 750,
+  };
+  const pendingBankTransfer = {
+    _id: 'submitted-bank-transfer',
+    status: 'Accepted',
+    paymentStatus: 'Pending',
+    paymentMethod: 'bank_transfer',
+    bankTransferStatus: 'Pending',
+    bankTransferReceipt: 'https://receipt.example.invalid/pending.jpg',
+    initiationPackage: 'Standard',
+    paymentAmount: 450,
+  };
+
+  MembershipApplication.find = () => ({
+    sort: async () => [
+      staleUnpaidStripeSelection,
+      paidStripePayment,
+      pendingBankTransfer,
+    ],
+  });
+
+  const response = {
+    code: 200,
+    payload: undefined,
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json(payload) {
+      this.payload = payload;
+      return this;
+    },
+  };
+
+  await getApprovedApplications({}, response);
+
+  assert.equal(response.code, 200);
+  assert.equal(
+    response.payload.applications[0].initiationPackage,
+    undefined,
+  );
+  assert.equal(response.payload.applications[0].paymentAmount, undefined);
+  assert.equal(response.payload.applications[0].paymentMethod, undefined);
+  assert.equal(response.payload.applications[0].paymentReference, undefined);
+  assert.equal(response.payload.applications[1].paymentAmount, 750);
+  assert.equal(response.payload.applications[2].paymentAmount, 450);
 });
 
 test('verifies a bank transfer and sends an initiation receipt once', async (t) => {

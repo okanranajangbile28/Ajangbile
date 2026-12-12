@@ -50,8 +50,22 @@ const normalizeInitiationPayment = (application: any) => {
 
   const stripePayment = isStripeReference(application.paymentReference);
   const hasTransferRecord = Boolean(
-    application.bankTransferReference && application.bankTransferStatus,
+    application.bankTransferStatus &&
+      (application.paymentMethod === 'bank_transfer' ||
+        application.bankTransferReference ||
+        application.bankTransferReceipt),
   );
+
+  if (application.paymentStatus !== 'Paid' && !hasTransferRecord) {
+    // Legacy checkout initialization wrote the selected package before the
+    // Stripe payment completed. Do not present those abandoned selections as
+    // payment records in admin responses.
+    normalized.initiationPackage = undefined;
+    normalized.paymentAmount = undefined;
+    normalized.paymentMethod = undefined;
+    normalized.paymentReference = undefined;
+    normalized.paymentDate = undefined;
+  }
 
   if (stripePayment && application.paymentStatus === 'Paid') {
     normalized.paymentMethod = 'stripe';
@@ -105,6 +119,17 @@ export const getAllInitiationPayments = async (
       initiationPackage: {
         $in: ['Basic', 'Standard', 'Premium'],
       },
+      $or: [
+        { paymentStatus: 'Paid' },
+        {
+          bankTransferStatus: { $in: ['Pending', 'Verified', 'Rejected'] },
+          $or: [
+            { paymentMethod: 'bank_transfer' },
+            { bankTransferReference: { $exists: true, $ne: '' } },
+            { bankTransferReceipt: { $exists: true, $ne: '' } },
+          ],
+        },
+      ],
     })
       .sort({ createdAt: -1 })
       .lean();

@@ -332,19 +332,9 @@ export const initializeInitiationPayment = async (
       return;
     }
 
-    // Preserve bank-transfer state and keep an unpaid Checkout Session out of
-    // the payment reference/method fields. The selected obligation remains
-    // visible to administrators until its payment is verified.
-    const bankTransferAwaitingReview =
-      application.paymentMethod === 'bank_transfer' &&
-      application.bankTransferStatus === 'Pending';
-
-    if (!bankTransferAwaitingReview) {
-      application.initiationPackage = packageName;
-      application.paymentAmount = amountUSD;
-    }
-
-    await application.save();
+    // The chosen package and amount remain in this Stripe session's metadata
+    // until payment is confirmed. An abandoned checkout is not a payment
+    // record; processMembershipCheckout saves these fields after confirmation.
 
     res.redirect(session.url);
   } catch (error: any) {
