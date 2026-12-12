@@ -1351,6 +1351,107 @@ export const sendOrderReceiptEmail = async ({
 };
 
 // =====================================================
+// INITIATION PAYMENT RECEIPT EMAIL
+// =====================================================
+
+export const sendInitiationPaymentReceiptEmail = async ({
+  email,
+  fullName,
+  packageName,
+  amount,
+  paymentReference,
+  paymentDate,
+  paymentMethod,
+  idempotencyKey,
+}: {
+  email: string;
+  fullName: string;
+  packageName: string;
+  amount: number;
+  paymentReference: string;
+  paymentDate: Date;
+  paymentMethod: 'Stripe' | 'Bank transfer';
+  idempotencyKey: string;
+}) => {
+  const escapeHtml = (value: string) =>
+    value.replace(/[&<>"']/g, (character) => {
+      switch (character) {
+        case '&':
+          return '&amp;';
+        case '<':
+          return '&lt;';
+        case '>':
+          return '&gt;';
+        case '"':
+          return '&quot;';
+        default:
+          return '&#39;';
+      }
+    });
+
+  const safeName = escapeHtml(fullName || 'Member');
+  const safePackageName = escapeHtml(
+    packageName.endsWith(' Initiation Package')
+      ? packageName
+      : `${packageName} Initiation Package`,
+  );
+  const safePaymentReference = escapeHtml(paymentReference);
+  const safePaymentMethod = escapeHtml(paymentMethod);
+  const formattedAmount = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+  }).format(amount);
+  const formattedPaymentDate = new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'long',
+    timeStyle: 'short',
+    timeZone: 'Africa/Lagos',
+  }).format(paymentDate);
+
+  const { data, error } = await resend.emails.send(
+    {
+      from: 'Iledi Ajangbile <admin@ajangbileheritage.com>',
+      to: email,
+      subject: 'Your Ajangbile Heritage Initiation Payment Receipt',
+      html: `
+<div style="margin:0;padding:40px 20px;background:#f4f1f8;font-family:Arial,Helvetica,sans-serif;">
+  <div style="max-width:700px;margin:auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.10);">
+    <div style="background:#ffffff;padding:36px 25px;text-align:center;border-bottom:1px solid #eeeeee;">
+      <img src="${CREST_URL}" alt="Iledi Ajangbile Crest" width="82" style="display:block;margin:0 auto 16px;" />
+      <div style="color:#4b0082;font-size:26px;font-weight:bold;letter-spacing:1px;">Ajangbile Heritage</div>
+      <h1 style="margin:20px 0 0;color:#4b0082;font-size:28px;line-height:1.3;">Payment Successful</h1>
+      <p style="color:#4b0082;margin:10px 0 0;font-size:16px;font-weight:bold;">Initiation Payment Receipt</p>
+    </div>
+    <div style="padding:36px 30px;color:#444;line-height:1.7;">
+      <h2 style="color:#4b0082;margin:0 0 12px;">Thank you, ${safeName}</h2>
+      <p style="margin:0;">Your initiation payment has been received and confirmed. Keep this email as your receipt.</p>
+      <div style="background:#f8f6fb;border-left:5px solid #4b0082;padding:18px 20px;border-radius:8px;margin:26px 0;">
+        <p style="margin:7px 0;"><strong>Package:</strong> ${safePackageName}</p>
+        <p style="margin:7px 0;"><strong>Payment reference:</strong> ${safePaymentReference}</p>
+        <p style="margin:7px 0;"><strong>Payment method:</strong> ${safePaymentMethod}</p>
+        <p style="margin:7px 0;"><strong>Date paid:</strong> ${escapeHtml(formattedPaymentDate)}</p>
+        <p style="margin:7px 0;"><strong>Payment status:</strong> <span style="color:#16803c;font-weight:bold;">Paid</span></p>
+      </div>
+      <div style="margin-top:24px;padding:20px;background:#fff8dc;border-radius:10px;text-align:right;">
+        <span style="font-size:15px;color:#555;">Total paid:</span>
+        <strong style="font-size:25px;color:#4b0082;margin-left:10px;">${formattedAmount}</strong>
+      </div>
+      <p style="margin:26px 0 0;color:#555;">Your initiation date, time, venue and instructions will be sent separately by the administrator.</p>
+      <p style="margin:22px 0 0;color:#555;">With respect,<br /><strong style="color:#4b0082;">Iledi Ajangbile</strong></p>
+    </div>
+  </div>
+</div>`,
+    },
+    { idempotencyKey },
+  );
+
+  if (error) {
+    throw error;
+  }
+
+  return data;
+};
+
+// =====================================================
 // CONTACT FORM EMAIL
 // =====================================================
 

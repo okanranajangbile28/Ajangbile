@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import MembershipApplication from '../models/membershipApplicationModel';
+import { sendInitiationPaymentReceiptEmail } from '../utils/sendEmail';
 
 // ======================================================
 // HELPERS
@@ -336,18 +337,59 @@ export const verifyInitiationBankTransfer = async (
     // VERIFY PAYMENT
     // ==================================================
 
-    application.bankTransferStatus = 'Verified';
-
-    application.paymentStatus = 'Paid';
-
-    application.paymentReference =
+    const paymentReference =
       application.bankTransferReference || 'BANK_TRANSFER';
+    const paymentDate = new Date();
+    const verification = await MembershipApplication.updateOne(
+      {
+        _id: application._id,
+        paymentStatus: { $ne: 'Paid' },
+        bankTransferStatus: { $nin: ['Verified', 'Rejected'] },
+      },
+      {
+        $set: {
+          bankTransferStatus: 'Verified',
+          paymentStatus: 'Paid',
+          paymentReference,
+          paymentDate,
+          status: 'Paid',
+        },
+      },
+    );
 
-    application.paymentDate = new Date();
+    if (verification.matchedCount === 0) {
+      res.status(409).json({
+        success: false,
+        message: 'This initiation payment changed before it could be verified.',
+      });
+      return;
+    }
 
+    application.bankTransferStatus = 'Verified';
+    application.paymentStatus = 'Paid';
+    application.paymentReference = paymentReference;
+    application.paymentDate = paymentDate;
     application.status = 'Paid';
 
-    await application.save();
+    let receiptEmailSent = false;
+    try {
+      await sendInitiationPaymentReceiptEmail({
+        email: application.email,
+        fullName: application.fullName || 'Member',
+        packageName: application.initiationPackage || 'Membership',
+        amount: Number(application.paymentAmount || 0),
+        paymentReference,
+        paymentDate,
+        paymentMethod: 'Bank transfer',
+        idempotencyKey: `initiation-payment-receipt/${String(application._id)}`,
+      });
+      receiptEmailSent = true;
+    } catch (error) {
+      console.error('❌ Initiation payment verified but receipt email failed:', {
+        applicationId: String(application._id),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
 
     console.log('======================================');
     console.log('✅ INITIATION BANK TRANSFER VERIFIED');
@@ -364,7 +406,10 @@ export const verifyInitiationBankTransfer = async (
 
     res.status(200).json({
       success: true,
-      message: 'Initiation bank transfer verified successfully.',
+      message: receiptEmailSent
+        ? 'Initiation bank transfer verified and receipt emailed successfully.'
+        : 'Initiation bank transfer verified, but the receipt email could not be sent.',
+      receiptEmailSent,
       application,
     });
   } catch (error: unknown) {

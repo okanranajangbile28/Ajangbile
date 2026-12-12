@@ -2,6 +2,7 @@ import Stripe from 'stripe';
 import { Request, Response } from 'express';
 import MembershipApplication from '../models/membershipApplicationModel';
 import Pricing from '../models/pricingModel';
+import { sendInitiationPaymentReceiptEmail } from '../utils/sendEmail';
 import { receiveStripeWebhook } from '../services/stripeWebhookIngress';
 import { validatePaidCheckoutSession } from '../services/stripeCheckoutValidation';
 
@@ -735,6 +736,43 @@ export const processMembershipCheckout = async (
       ? session.payment_intent
       : session.id;
 
+  const sendInitiationReceipt = async (
+    receiptApplication: {
+      _id: unknown;
+      email?: string;
+      fullName?: string;
+      paymentAmount?: number;
+      initiationPackage?: string;
+    },
+    receiptDate: Date,
+  ) => {
+    if (!receiptApplication.email) {
+      console.error('[StripeWebhook] Initiation receipt has no recipient email.', {
+        applicationId: String(receiptApplication._id),
+      });
+      return;
+    }
+
+    try {
+      await sendInitiationPaymentReceiptEmail({
+        email: receiptApplication.email,
+        fullName: receiptApplication.fullName || 'Member',
+        packageName:
+          receiptApplication.initiationPackage || packageName || 'Membership',
+        amount: Number(receiptApplication.paymentAmount ?? amountPaid),
+        paymentReference,
+        paymentDate: receiptDate,
+        paymentMethod: 'Stripe',
+        idempotencyKey: `initiation-payment-receipt/${String(receiptApplication._id)}`,
+      });
+    } catch (error) {
+      console.error('[StripeWebhook] Initiation receipt email could not be sent.', {
+        applicationId: String(receiptApplication._id),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+  };
+
   if (paymentType === 'application_fee') {
     if (application.applicationFeeStatus === 'Paid') {
       return;
@@ -803,6 +841,23 @@ export const processMembershipCheckout = async (
   }
 
   if (application.paymentStatus === 'Paid') {
+    const paymentDate = application.paymentDate
+      ? new Date(application.paymentDate)
+      : undefined;
+    const withinResendRetryWindow =
+      paymentDate &&
+      Date.now() - paymentDate.getTime() < 23 * 60 * 60 * 1_000;
+
+    // The webhook worker and Stripe return route can both confirm the same
+    // session. Reuse Resend's idempotency key so a retry after a transient
+    // email error cannot create a duplicate receipt.
+    if (
+      application.paymentMethod === 'stripe' &&
+      application.paymentReference === paymentReference &&
+      withinResendRetryWindow
+    ) {
+      await sendInitiationReceipt(application, paymentDate);
+    }
     return;
   }
 
@@ -818,6 +873,7 @@ export const processMembershipCheckout = async (
     throw new Error('Stripe initiation amount does not match its payment record.');
   }
 
+  const paymentDate = new Date();
   const result = await MembershipApplication.updateOne(
     {
       _id: application._id,
@@ -829,7 +885,7 @@ export const processMembershipCheckout = async (
         paymentStatus: 'Paid',
         paymentMethod: 'stripe',
         paymentReference,
-        paymentDate: new Date(),
+        paymentDate,
         paymentAmount: amountPaid,
         initiationPackage: packageName,
         status: 'Paid',
@@ -845,7 +901,35 @@ export const processMembershipCheckout = async (
     if (latestApplication?.paymentStatus !== 'Paid') {
       throw new Error('Initiation payment changed before confirmation.');
     }
+
+    if (
+      latestApplication.paymentMethod === 'stripe' &&
+      latestApplication.paymentReference === paymentReference
+    ) {
+      const latestPaymentDate = latestApplication.paymentDate
+        ? new Date(latestApplication.paymentDate)
+        : paymentDate;
+      const withinResendRetryWindow =
+        Date.now() - latestPaymentDate.getTime() < 23 * 60 * 60 * 1_000;
+
+      if (withinResendRetryWindow) {
+        await sendInitiationReceipt(latestApplication, latestPaymentDate);
+      }
+    }
+
+    return;
   }
+
+  await sendInitiationReceipt(
+    {
+      _id: application._id,
+      email: application.email,
+      fullName: application.fullName,
+      paymentAmount: amountPaid,
+      initiationPackage: packageName,
+    },
+    paymentDate,
+  );
 };
 
 export const stripeInitiationWebhook = async (

@@ -25,6 +25,10 @@ const {
 const {
   processMembershipCheckout,
 } = require('../dist/controllers/paymentController');
+const InitiationReceiptMailer = require('../dist/utils/sendEmail');
+const {
+  verifyInitiationBankTransfer,
+} = require('../dist/controllers/adminInitiationPaymentController');
 const {
   processCompletedConsultationCheckout,
   bankTransferConsultation,
@@ -306,17 +310,30 @@ test('acknowledges payment failures without recording them as successful transac
 test('records membership initiation once and does not approve the applicant', async (t) => {
   const originalFindById = MembershipApplication.findById;
   const originalUpdateOne = MembershipApplication.updateOne;
+  const originalSendInitiationReceipt =
+    InitiationReceiptMailer.sendInitiationPaymentReceiptEmail;
   const application = {
     _id: '64b000000000000000000001',
     status: 'Accepted',
     paymentStatus: 'Pending',
+    fullName: 'Test Member',
+    email: 'member@example.invalid',
   };
+  const receiptRequests = [];
   let updateCalls = 0;
 
   t.after(() => {
     MembershipApplication.findById = originalFindById;
     MembershipApplication.updateOne = originalUpdateOne;
+    InitiationReceiptMailer.sendInitiationPaymentReceiptEmail =
+      originalSendInitiationReceipt;
   });
+
+  InitiationReceiptMailer.sendInitiationPaymentReceiptEmail = async (receipt) => {
+    assert.equal(application.paymentStatus, 'Paid');
+    receiptRequests.push(receipt);
+    return { id: 'receipt_test_only' };
+  };
 
   MembershipApplication.findById = async () => application;
   MembershipApplication.updateOne = async (_filter, update) => {
@@ -342,9 +359,107 @@ test('records membership initiation once and does not approve the applicant', as
   assert.equal(application.initiationPackage, 'Basic');
   assert.equal(application.status, 'Paid');
   assert.equal(updateCalls, 1);
+  assert.equal(receiptRequests.length, 1);
+  assert.equal(receiptRequests[0].email, 'member@example.invalid');
+  assert.equal(receiptRequests[0].paymentMethod, 'Stripe');
+  assert.equal(receiptRequests[0].amount, 224);
 
   await processMembershipCheckout(session);
   assert.equal(updateCalls, 1);
+  assert.equal(receiptRequests.length, 2);
+  assert.equal(
+    receiptRequests[0].idempotencyKey,
+    receiptRequests[1].idempotencyKey,
+  );
+});
+
+test('verifies a bank transfer and sends an initiation receipt once', async (t) => {
+  const originalFindById = MembershipApplication.findById;
+  const originalUpdateOne = MembershipApplication.updateOne;
+  const originalSendInitiationReceipt =
+    InitiationReceiptMailer.sendInitiationPaymentReceiptEmail;
+  const application = {
+    _id: '64b000000000000000000003',
+    status: 'Accepted',
+    paymentStatus: 'Pending',
+    paymentMethod: 'bank_transfer',
+    paymentAmount: 450,
+    initiationPackage: 'Standard',
+    bankTransferStatus: 'Pending',
+    bankTransferReference: 'bank_ref_test_003',
+    fullName: 'Bank Transfer Member',
+    email: 'bank-member@example.invalid',
+  };
+  const receiptRequests = [];
+
+  t.after(() => {
+    MembershipApplication.findById = originalFindById;
+    MembershipApplication.updateOne = originalUpdateOne;
+    InitiationReceiptMailer.sendInitiationPaymentReceiptEmail =
+      originalSendInitiationReceipt;
+  });
+
+  MembershipApplication.findById = async () => application;
+  MembershipApplication.updateOne = async (_filter, update) => {
+    if (application.paymentStatus === 'Paid') {
+      return { matchedCount: 0 };
+    }
+    Object.assign(application, update.$set);
+    return { matchedCount: 1 };
+  };
+  InitiationReceiptMailer.sendInitiationPaymentReceiptEmail = async (receipt) => {
+    assert.equal(application.paymentStatus, 'Paid');
+    receiptRequests.push(receipt);
+    return { id: 'receipt_test_only' };
+  };
+
+  const response = {
+    code: 200,
+    payload: undefined,
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json(payload) {
+      this.payload = payload;
+      return this;
+    },
+  };
+
+  await verifyInitiationBankTransfer(
+    { params: { applicationId: String(application._id) } },
+    response,
+  );
+
+  assert.equal(response.code, 200);
+  assert.equal(response.payload.success, true);
+  assert.equal(response.payload.receiptEmailSent, true);
+  assert.equal(receiptRequests.length, 1);
+  assert.equal(receiptRequests[0].email, 'bank-member@example.invalid');
+  assert.equal(receiptRequests[0].packageName, 'Standard');
+  assert.equal(receiptRequests[0].amount, 450);
+  assert.equal(receiptRequests[0].paymentMethod, 'Bank transfer');
+
+  const duplicateResponse = {
+    code: 200,
+    payload: undefined,
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json(payload) {
+      this.payload = payload;
+      return this;
+    },
+  };
+
+  await verifyInitiationBankTransfer(
+    { params: { applicationId: String(application._id) } },
+    duplicateResponse,
+  );
+
+  assert.equal(duplicateResponse.code, 400);
+  assert.equal(receiptRequests.length, 1);
 });
 
 test('marks an application fee paid without approving the membership application', async (t) => {
