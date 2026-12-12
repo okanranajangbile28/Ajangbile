@@ -247,7 +247,7 @@ const getPaymentMethod = (payment: InitiationPayment) => {
     );
   }
 
-  return <span className="text-gray-400">Unknown</span>;
+  return <span className="text-gray-400">Awaiting payment</span>;
 };
 
 const InitiationPayments = () => {
@@ -689,7 +689,7 @@ const InitiationPayments = () => {
 
   const summaryCards = [
     {
-      title: "Total Payments",
+      title: "Initiation Records",
       value: payments.length,
       Icon: CreditCard,
       textClass: "text-gray-800",
@@ -736,8 +736,8 @@ const InitiationPayments = () => {
           </h1>
 
           <p className="mt-1 text-sm text-gray-500">
-            Review payments, verify bank transfers, and schedule paid applicants
-            for initiation.
+            Review paid payments and outstanding applicant obligations, verify
+            bank transfers, and schedule paid applicants for initiation.
           </p>
         </div>
 

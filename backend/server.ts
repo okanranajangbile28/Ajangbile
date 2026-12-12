@@ -14,6 +14,10 @@ import {
   startSoroScheduler,
   stopSoroScheduler,
 } from './services/soroScheduler';
+import {
+  startStripeWebhookWorker,
+  stopStripeWebhookWorker,
+} from './services/stripeWebhookWorker';
 
 // ======================================================
 // SERVER STATE
@@ -108,8 +112,12 @@ const shutdown = async (reason: string, exitCode = 0): Promise<void> => {
       server.closeIdleConnections();
     });
 
-    // Wait for HTTP requests and scheduled syncs.
-    await Promise.allSettled([closeHttpServer, stopSoroScheduler()]).then(
+    // Wait for HTTP requests and scheduled work.
+    await Promise.allSettled([
+      closeHttpServer,
+      stopSoroScheduler(),
+      stopStripeWebhookWorker(),
+    ]).then(
       (results) => {
         if (results.some((result) => result.status === 'rejected')) {
           throw new Error('Shutdown operation failed.');
@@ -194,6 +202,8 @@ const startServer = async (): Promise<void> => {
     }
 
     console.log('[Server] MongoDB connected successfully.');
+
+    await startStripeWebhookWorker();
 
     server = app.listen(port, '0.0.0.0', () => {
       if (shuttingDown) {

@@ -48,18 +48,40 @@ const normalizeInitiationPayment = (application: any) => {
   };
 
   const stripePayment = isStripeReference(application.paymentReference);
+  const hasTransferRecord = Boolean(
+    application.bankTransferReference && application.bankTransferStatus,
+  );
 
-  if (stripePayment) {
+  if (stripePayment && application.paymentStatus === 'Paid') {
     normalized.paymentMethod = 'stripe';
 
     const correctAmount = getPackageAmount(application.initiationPackage);
 
-    if (correctAmount !== undefined) {
+    if (
+      correctAmount !== undefined &&
+      !Number.isFinite(normalized.paymentAmount)
+    ) {
       normalized.paymentAmount = correctAmount;
     }
 
     // Old Stripe records should not display bank-transfer
     // status information.
+    normalized.bankTransferStatus = undefined;
+    normalized.bankTransferReference = '';
+    normalized.bankTransferReceipt = '';
+    normalized.bankTransferReceiptPublicId = '';
+  } else if (stripePayment && hasTransferRecord) {
+    // Older checkout initialization overwrote the current payment reference
+    // after a transfer receipt had already been submitted. Preserve the real
+    // transfer in the admin response so it can still be reviewed.
+    normalized.paymentMethod = 'bank_transfer';
+    normalized.paymentReference = application.bankTransferReference;
+  } else if (stripePayment) {
+    // An unpaid Checkout Session is an attempt, not a payment transaction.
+    // Keep the applicant's outstanding obligation visible without exposing
+    // the abandoned session as a payment reference.
+    normalized.paymentMethod = undefined;
+    normalized.paymentReference = undefined;
     normalized.bankTransferStatus = undefined;
     normalized.bankTransferReference = '';
     normalized.bankTransferReceipt = '';
@@ -122,20 +144,21 @@ export const getPendingInitiationPayments = async (
         $in: ['Basic', 'Standard', 'Premium'],
       },
 
-      paymentMethod: 'bank_transfer',
-
       bankTransferStatus: 'Pending',
 
       paymentStatus: 'Pending',
+
+      $or: [
+        { paymentMethod: 'bank_transfer' },
+        { bankTransferReference: { $exists: true, $ne: '' } },
+      ],
     })
       .sort({ createdAt: -1 })
       .lean();
 
-    // Exclude old Stripe records that were incorrectly
-    // stored as bank_transfer.
-    const bankTransferApplications = applications.filter(
-      (application) => !isStripeReference(application.paymentReference),
-    );
+    const bankTransferApplications = applications
+      .filter((application) => Boolean(application.bankTransferReference))
+      .map(normalizeInitiationPayment);
 
     res.status(200).json({
       success: true,
@@ -245,7 +268,14 @@ export const verifyInitiationBankTransfer = async (
     // PROTECT AGAINST OLD STRIPE RECORDS
     // ==================================================
 
-    if (isStripeReference(application.paymentReference)) {
+    const hasPendingBankTransfer =
+      application.bankTransferStatus === 'Pending' &&
+      Boolean(application.bankTransferReference);
+
+    if (
+      isStripeReference(application.paymentReference) &&
+      !hasPendingBankTransfer
+    ) {
       res.status(400).json({
         success: false,
         message:
@@ -259,7 +289,10 @@ export const verifyInitiationBankTransfer = async (
     // ONLY BANK TRANSFERS CAN BE MANUALLY VERIFIED
     // ==================================================
 
-    if (application.paymentMethod !== 'bank_transfer') {
+    if (
+      application.paymentMethod !== 'bank_transfer' &&
+      !hasPendingBankTransfer
+    ) {
       res.status(400).json({
         success: false,
         message:
@@ -384,7 +417,14 @@ export const rejectInitiationBankTransfer = async (
     // PROTECT AGAINST OLD STRIPE RECORDS
     // ==================================================
 
-    if (isStripeReference(application.paymentReference)) {
+    const hasPendingBankTransfer =
+      application.bankTransferStatus === 'Pending' &&
+      Boolean(application.bankTransferReference);
+
+    if (
+      isStripeReference(application.paymentReference) &&
+      !hasPendingBankTransfer
+    ) {
       res.status(400).json({
         success: false,
         message:
@@ -398,7 +438,10 @@ export const rejectInitiationBankTransfer = async (
     // ONLY BANK TRANSFERS CAN BE MANUALLY REJECTED
     // ==================================================
 
-    if (application.paymentMethod !== 'bank_transfer') {
+    if (
+      application.paymentMethod !== 'bank_transfer' &&
+      !hasPendingBankTransfer
+    ) {
       res.status(400).json({
         success: false,
         message:

@@ -8,7 +8,7 @@
     "start": "node dist/server.js",
     "st": "ts-node server.ts",
     "dev": "concurrently \"npx tsc --watch\" \"ts-node server.ts\"",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npm run build && node --test"
   },
   "keywords": [],
   "author": "",

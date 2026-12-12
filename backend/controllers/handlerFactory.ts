@@ -108,6 +108,7 @@ const aggregator = async <T extends Document>(
   period: Period,
   time: 'day' | 'week' | 'month' | 'year' | 'custom',
   newField: NewField[],
+  paymentFilter?: Record<string, unknown>,
 ) => {
   const groupFields: Record<string, any> = {
     _id: period[(time || 'daily') as keyof typeof period],
@@ -124,9 +125,14 @@ const aggregator = async <T extends Document>(
           $gte: start.toDate(),
           $lte: stop.toDate(),
         },
-        $or: [
-          { orderStatus: { $exists: false } },
-          { orderStatus: { $in: ['completed', 'pending'] } },
+        $and: [
+          {
+            $or: [
+              { orderStatus: { $exists: false } },
+              { orderStatus: { $in: ['completed', 'pending'] } },
+            ],
+          },
+          ...(paymentFilter ? [paymentFilter] : []),
         ],
       },
     },
@@ -145,6 +151,7 @@ const aggregator = async <T extends Document>(
 export const getTotalModelPerTime = <T extends Document>(
   Model: Model<T>,
   newField: NewField[],
+  paymentFilter?: Record<string, unknown>,
 ) =>
   catchAsync(async (req, res) => {
     const { startTime, endTime, time } = req.query as {
@@ -184,6 +191,7 @@ export const getTotalModelPerTime = <T extends Document>(
       period,
       time as Period[keyof typeof period] | 'custom',
       newField,
+      paymentFilter,
     );
     // eslint-disable-next-line node/no-unsupported-features/es-syntax
     res.status(200).json({ ...totalAmount[0] });
@@ -192,6 +200,7 @@ export const getTotalModelPerTime = <T extends Document>(
 export const percentageChangeModel = <T extends Document>(
   Model: Model<T>,
   newField: NewField[],
+  paymentFilter?: Record<string, unknown>,
 ) =>
   catchAsync(async (req, res) => {
     let customTimeStart = moment(
@@ -260,6 +269,7 @@ export const percentageChangeModel = <T extends Document>(
       timeRange,
       req.query.time as 'day' | 'week' | 'month' | 'year' | 'custom',
       newField,
+      paymentFilter,
     );
 
     const previousTime = await aggregator<T>(
@@ -269,6 +279,7 @@ export const percentageChangeModel = <T extends Document>(
       timeRange,
       req.query.time as 'day' | 'week' | 'month' | 'year' | 'custom',
       newField,
+      paymentFilter,
     );
     let percentageDifference = 0;
     let totalCurrentTime = 0;

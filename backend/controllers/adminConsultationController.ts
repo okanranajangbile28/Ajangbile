@@ -10,7 +10,14 @@ export const getAllConsultations = async (
   res: Response,
 ): Promise<void> => {
   try {
-    const consultations = await Consultation.find()
+    const consultations = await Consultation.find({
+      $or: [
+        // Keep every bank-transfer state visible for manual review/history.
+        { paymentMethod: 'bank_transfer' },
+        // Stripe checkout rows are payment records only after confirmation.
+        { paymentMethod: 'stripe', paymentStatus: 'paid' },
+      ],
+    })
       .sort({ createdAt: -1 })
       .lean();
 

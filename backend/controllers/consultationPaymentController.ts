@@ -3,6 +3,8 @@ import { Request, Response } from 'express';
 
 import Consultation from '../models/consultationModel';
 import Pricing from '../models/pricingModel';
+import { receiveStripeWebhook } from '../services/stripeWebhookIngress';
+import { validatePaidCheckoutSession } from '../services/stripeCheckoutValidation';
 
 const stripe = process.env.STRIPE_SECRET_KEY
   ? new Stripe(process.env.STRIPE_SECRET_KEY)
@@ -153,6 +155,7 @@ export const initializeConsultationPayment = async (
       metadata: {
         paymentType: 'consultation',
         consultationType,
+        expectedAmountCents: String(amountInCents),
       },
 
       success_url:
@@ -296,31 +299,7 @@ export const verifyConsultationPayment = async (
     // UPDATE CONSULTATION RECORD
     // ==================================================
 
-    await Consultation.findOneAndUpdate(
-      {
-        stripeSessionId: session.id,
-      },
-      {
-        paymentStatus: 'paid',
-
-        stripePaymentIntentId:
-          typeof session.payment_intent === 'string'
-            ? session.payment_intent
-            : undefined,
-
-        customerName: session.customer_details?.name || undefined,
-
-        email: session.customer_details?.email || undefined,
-
-        phone: session.customer_details?.phone || undefined,
-
-        // Keep the actual amount paid for historical accuracy.
-        amount: amountPaid,
-      },
-      {
-        new: true,
-      },
-    );
+    await processCompletedConsultationCheckout(session);
 
     // ==================================================
     // WHATSAPP MESSAGE
@@ -372,203 +351,103 @@ export const verifyConsultationPayment = async (
 };
 
 // ======================================================
-// STRIPE CONSULTATION WEBHOOK
-// ======================================================
+export const processCompletedConsultationCheckout = async (
+  session: Stripe.Checkout.Session,
+): Promise<void> => {
+  const amountCents = validatePaidCheckoutSession(session);
+  const consultationType = session.metadata
+    ?.consultationType as ConsultationType;
+  const paymentType = session.metadata?.paymentType;
+
+  if (
+    paymentType !== 'consultation' ||
+    !consultationType ||
+    !(consultationType in consultationDetails)
+  ) {
+    throw new Error('Stripe consultation session metadata is invalid.');
+  }
+
+  const consultationDetailsForPayment = consultationDetails[consultationType];
+  const existing = await Consultation.findOne({
+    stripeSessionId: session.id,
+  });
+
+  if (existing?.paymentMethod !== undefined && existing.paymentMethod !== 'stripe') {
+    throw new Error('Stripe session conflicts with a non-Stripe consultation record.');
+  }
+
+  if (
+    existing &&
+    Math.round(Number(existing.amount) * 100) !== amountCents
+  ) {
+    throw new Error('Stripe consultation amount does not match its payment record.');
+  }
+
+  if (existing?.paymentStatus === 'paid') {
+    return;
+  }
+
+  const paymentIntentId =
+    typeof session.payment_intent === 'string'
+      ? session.payment_intent
+      : undefined;
+
+  const paidDetails = {
+    consultationType,
+    consultationName: consultationDetailsForPayment.name,
+    customerName: session.customer_details?.name || undefined,
+    email: session.customer_details?.email || undefined,
+    phone: session.customer_details?.phone || undefined,
+    amount: amountCents / 100,
+    currency: 'USD' as const,
+    paymentMethod: 'stripe' as const,
+    paymentStatus: 'paid' as const,
+    stripeSessionId: session.id,
+    stripePaymentIntentId: paymentIntentId,
+  };
+
+  try {
+    await Consultation.findOneAndUpdate(
+      { stripeSessionId: session.id },
+      { $set: paidDetails },
+      {
+        new: true,
+        upsert: true,
+        runValidators: true,
+        setDefaultsOnInsert: true,
+      },
+    );
+  } catch (error: unknown) {
+    const isDuplicate =
+      Boolean(
+        error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          (error as { code?: number }).code === 11000,
+      );
+
+    if (!isDuplicate) {
+      throw error;
+    }
+
+    const updated = await Consultation.findOneAndUpdate(
+      { stripeSessionId: session.id },
+      { $set: paidDetails },
+      { new: true, runValidators: true },
+    );
+
+    if (!updated) {
+      throw new Error('Stripe consultation payment could not be recorded.');
+    }
+  }
+};
 
 export const consultationStripeWebhook = async (
   req: Request,
   res: Response,
-): Promise<void> => {
-  if (!stripe) {
-    res.status(500).json({
-      success: false,
-      message: 'Stripe is not configured.',
-    });
+): Promise<void> =>
+  receiveStripeWebhook(req, res, 'STRIPE_CONSULTATION_WEBHOOK_SECRET');
 
-    return;
-  }
-
-  const signature = req.headers['stripe-signature'];
-
-  if (!signature) {
-    res.status(400).json({
-      success: false,
-      message: 'Missing Stripe signature.',
-    });
-
-    return;
-  }
-
-  const webhookSecret = process.env.STRIPE_CONSULTATION_WEBHOOK_SECRET;
-
-  if (!webhookSecret) {
-    console.error('❌ STRIPE_CONSULTATION_WEBHOOK_SECRET is missing.');
-
-    res.status(500).json({
-      success: false,
-      message: 'Stripe consultation webhook secret is not configured.',
-    });
-
-    return;
-  }
-
-  let event: Stripe.Event;
-
-  try {
-    event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
-  } catch (error: unknown) {
-    console.error(
-      '❌ Consultation Stripe webhook signature verification failed:',
-      error,
-    );
-
-    res.status(400).json({
-      success: false,
-      message: 'Invalid Stripe webhook signature.',
-    });
-
-    return;
-  }
-
-  console.log(`🔔 Consultation Stripe event received: ${event.type}`);
-
-  // ====================================================
-  // SUCCESSFUL STRIPE PAYMENT
-  // ====================================================
-
-  if (event.type === 'checkout.session.completed') {
-    const session = event.data.object as Stripe.Checkout.Session;
-
-    const paymentType = session.metadata?.paymentType;
-
-    const consultationType = session.metadata
-      ?.consultationType as ConsultationType;
-
-    if (paymentType !== 'consultation') {
-      res.status(200).json({
-        success: true,
-        received: true,
-      });
-
-      return;
-    }
-
-    if (!consultationType || !(consultationType in consultationDetails)) {
-      console.error('❌ Invalid consultation type in Stripe webhook.');
-
-      res.status(200).json({
-        success: true,
-        received: true,
-      });
-
-      return;
-    }
-
-    const consultation = consultationDetails[consultationType];
-
-    const paymentIntentId =
-      typeof session.payment_intent === 'string'
-        ? session.payment_intent
-        : undefined;
-
-    // ==================================================
-    // ACTUAL AMOUNT PAID BY STRIPE
-    // ==================================================
-
-    const amountPaid = (session.amount_total || 0) / 100;
-
-    // ==================================================
-    // UPDATE CONSULTATION RECORD
-    // ==================================================
-
-    const updatedConsultation = await Consultation.findOneAndUpdate(
-      {
-        stripeSessionId: session.id,
-      },
-      {
-        paymentStatus: 'paid',
-
-        stripePaymentIntentId: paymentIntentId,
-
-        customerName: session.customer_details?.name || undefined,
-
-        email: session.customer_details?.email || undefined,
-
-        phone: session.customer_details?.phone || undefined,
-
-        amount: amountPaid,
-      },
-      {
-        new: true,
-      },
-    );
-
-    // ==================================================
-    // SAFETY FALLBACK
-    // ==================================================
-
-    if (!updatedConsultation) {
-      await Consultation.create({
-        consultationType,
-
-        consultationName: consultation.name,
-
-        customerName: session.customer_details?.name || undefined,
-
-        email: session.customer_details?.email || undefined,
-
-        phone: session.customer_details?.phone || undefined,
-
-        amount: amountPaid,
-
-        currency: 'USD',
-
-        paymentMethod: 'stripe',
-
-        paymentStatus: 'paid',
-
-        stripeSessionId: session.id,
-
-        stripePaymentIntentId: paymentIntentId,
-      });
-    }
-
-    console.log('======================================');
-    console.log('✅ CONSULTATION PAYMENT CONFIRMED');
-    console.log(`Stripe Session: ${session.id}`);
-    console.log(`Consultation: ${consultation.name}`);
-    console.log(`Amount: $${amountPaid.toFixed(2)}`);
-    console.log(`Customer: ${session.customer_details?.email || 'Unknown'}`);
-    console.log('Payment Status: PAID');
-    console.log('======================================');
-  }
-
-  // ====================================================
-  // FAILED PAYMENT
-  // ====================================================
-
-  if (event.type === 'payment_intent.payment_failed') {
-    const paymentIntent = event.data.object as Stripe.PaymentIntent;
-
-    console.log('❌ Consultation payment failed:', paymentIntent.id);
-
-    await Consultation.findOneAndUpdate(
-      {
-        stripePaymentIntentId: paymentIntent.id,
-      },
-      {
-        paymentStatus: 'failed',
-      },
-    );
-  }
-
-  res.status(200).json({
-    success: true,
-    received: true,
-  });
-};
-
-// ======================================================
 // BANK TRANSFER CONSULTATION PAYMENT
 // ======================================================
 

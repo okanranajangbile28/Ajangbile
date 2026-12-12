@@ -2,6 +2,8 @@ import Stripe from 'stripe';
 import { Request, Response } from 'express';
 import MembershipApplication from '../models/membershipApplicationModel';
 import Pricing from '../models/pricingModel';
+import { receiveStripeWebhook } from '../services/stripeWebhookIngress';
+import { validatePaidCheckoutSession } from '../services/stripeCheckoutValidation';
 
 const stripe = process.env.STRIPE_SECRET_KEY
   ? new Stripe(process.env.STRIPE_SECRET_KEY)
@@ -153,6 +155,7 @@ export const initializeApplicationFeePayment = async (
       metadata: {
         applicationId: String(application._id),
         paymentType: 'application_fee',
+        expectedAmountCents: String(applicationFeeAmount),
       },
 
       success_url:
@@ -289,6 +292,7 @@ export const initializeInitiationPayment = async (
                 applicationId: String(application._id),
                 packageName,
                 paymentType: 'initiation_fee',
+                expectedAmountCents: String(amountInCents),
               },
             },
 
@@ -309,6 +313,7 @@ export const initializeInitiationPayment = async (
         applicationId: String(application._id),
         packageName,
         paymentType: 'initiation_fee',
+        expectedAmountCents: String(amountInCents),
       },
 
       success_url:
@@ -326,10 +331,17 @@ export const initializeInitiationPayment = async (
       return;
     }
 
-    application.initiationPackage = packageName;
-    application.paymentAmount = amountUSD;
-    application.paymentReference = session.id;
-    application.paymentMethod = 'stripe';
+    // Preserve bank-transfer state and keep an unpaid Checkout Session out of
+    // the payment reference/method fields. The selected obligation remains
+    // visible to administrators until its payment is verified.
+    const bankTransferAwaitingReview =
+      application.paymentMethod === 'bank_transfer' &&
+      application.bankTransferStatus === 'Pending';
+
+    if (!bankTransferAwaitingReview) {
+      application.initiationPackage = packageName;
+      application.paymentAmount = amountUSD;
+    }
 
     await application.save();
 
@@ -696,197 +708,152 @@ export const rejectInitiationBankTransfer = async (
 };
 
 // ======================================================
-// STRIPE MEMBERSHIP PAYMENT WEBHOOK
-//
-// Handles:
-// 1. application_fee
-// 2. initiation_fee
-// ======================================================
+export const processMembershipCheckout = async (
+  session: Stripe.Checkout.Session,
+): Promise<void> => {
+  const amountCents = validatePaidCheckoutSession(session);
+  const applicationId = session.metadata?.applicationId;
+  const paymentType = session.metadata?.paymentType;
+  const packageName = session.metadata?.packageName;
+
+  if (
+    !applicationId ||
+    (paymentType !== 'application_fee' && paymentType !== 'initiation_fee')
+  ) {
+    throw new Error('Stripe membership session metadata is invalid.');
+  }
+
+  const application = await MembershipApplication.findById(applicationId);
+
+  if (!application) {
+    throw new Error('Stripe membership application was not found.');
+  }
+
+  const amountPaid = amountCents / 100;
+  const paymentReference =
+    typeof session.payment_intent === 'string'
+      ? session.payment_intent
+      : session.id;
+
+  if (paymentType === 'application_fee') {
+    if (application.applicationFeeStatus === 'Paid') {
+      return;
+    }
+
+    if (
+      application.applicationFeeReference === session.id &&
+      Number.isFinite(application.applicationFeeAmount) &&
+      Math.round(Number(application.applicationFeeAmount) * 100) !== amountCents
+    ) {
+      throw new Error('Stripe application fee amount does not match its record.');
+    }
+
+    if (application.applicationFeeBankTransferStatus === 'Verified') {
+      console.warn(
+        '[StripeWebhook] Application fee already has a verified bank transfer.',
+      );
+      return;
+    }
+
+    const result = await MembershipApplication.updateOne(
+      {
+        _id: application._id,
+        applicationFeeStatus: { $ne: 'Paid' },
+        applicationFeeBankTransferStatus: { $ne: 'Verified' },
+      },
+      {
+        $set: {
+          applicationFeeStatus: 'Paid',
+          applicationFeeAmount: amountPaid,
+          applicationFeeReference: paymentReference,
+          applicationFeeDate: new Date(),
+          applicationFeePaymentMethod: 'stripe',
+        },
+      },
+    );
+
+    if (result.matchedCount === 0) {
+      const latestApplication = await MembershipApplication.findById(
+        application._id,
+      );
+
+      if (
+        latestApplication?.applicationFeeStatus !== 'Paid' &&
+        latestApplication?.applicationFeeBankTransferStatus !== 'Verified'
+      ) {
+        throw new Error('Membership application fee changed before confirmation.');
+      }
+
+      return;
+    }
+
+    await MembershipApplication.updateOne(
+      { _id: application._id, status: 'Payment Pending' },
+      { $set: { status: 'Pending' } },
+    );
+    return;
+  }
+
+  if (
+    packageName !== 'Basic' &&
+    packageName !== 'Standard' &&
+    packageName !== 'Premium'
+  ) {
+    throw new Error('Stripe initiation package is invalid.');
+  }
+
+  if (application.paymentStatus === 'Paid') {
+    return;
+  }
+
+  if (application.status !== 'Accepted') {
+    throw new Error('Membership application is not eligible for initiation payment.');
+  }
+
+  if (
+    application.paymentReference === session.id &&
+    Number.isFinite(application.paymentAmount) &&
+    Math.round(Number(application.paymentAmount) * 100) !== amountCents
+  ) {
+    throw new Error('Stripe initiation amount does not match its payment record.');
+  }
+
+  const result = await MembershipApplication.updateOne(
+    {
+      _id: application._id,
+      status: 'Accepted',
+      paymentStatus: { $ne: 'Paid' },
+    },
+    {
+      $set: {
+        paymentStatus: 'Paid',
+        paymentMethod: 'stripe',
+        paymentReference,
+        paymentDate: new Date(),
+        paymentAmount: amountPaid,
+        initiationPackage: packageName,
+        status: 'Paid',
+      },
+    },
+  );
+
+  if (result.matchedCount === 0) {
+    const latestApplication = await MembershipApplication.findById(
+      application._id,
+    );
+
+    if (latestApplication?.paymentStatus !== 'Paid') {
+      throw new Error('Initiation payment changed before confirmation.');
+    }
+  }
+};
 
 export const stripeInitiationWebhook = async (
   req: Request,
   res: Response,
-): Promise<void> => {
-  if (!stripe) {
-    res.status(500).json({
-      success: false,
-      message: 'Stripe is not configured.',
-    });
-    return;
-  }
+): Promise<void> =>
+  receiveStripeWebhook(req, res, 'STRIPE_MEMBERSHIP_WEBHOOK_SECRET');
 
-  const signature = req.headers['stripe-signature'];
-
-  if (!signature) {
-    res.status(400).json({
-      success: false,
-      message: 'Missing Stripe signature.',
-    });
-    return;
-  }
-
-  const webhookSecret = process.env.STRIPE_MEMBERSHIP_WEBHOOK_SECRET;
-
-  if (!webhookSecret) {
-    console.error('❌ STRIPE_MEMBERSHIP_WEBHOOK_SECRET is missing.');
-
-    res.status(500).json({
-      success: false,
-      message: 'Stripe membership webhook secret is not configured.',
-    });
-    return;
-  }
-
-  let event: Stripe.Event;
-
-  try {
-    event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
-  } catch (error) {
-    console.error(
-      '❌ Stripe membership webhook signature verification failed.',
-    );
-
-    console.error(error);
-
-    res.status(400).json({
-      success: false,
-      message: 'Invalid Stripe webhook signature.',
-    });
-    return;
-  }
-
-  console.log(`🔔 Membership Stripe event received: ${event.type}`);
-
-  if (event.type === 'checkout.session.completed') {
-    const session = event.data.object as Stripe.Checkout.Session;
-
-    const applicationId = session.metadata?.applicationId;
-
-    const paymentType = session.metadata?.paymentType;
-
-    const packageName = session.metadata?.packageName;
-
-    if (!applicationId || !paymentType) {
-      console.error('❌ Stripe session is missing required metadata.');
-
-      res.status(400).json({
-        success: false,
-        message: 'Payment metadata is missing.',
-      });
-      return;
-    }
-
-    const application = await MembershipApplication.findById(applicationId);
-
-    if (!application) {
-      console.error('❌ Membership application not found:', applicationId);
-
-      res.status(404).json({
-        success: false,
-        message: 'Membership application not found.',
-      });
-      return;
-    }
-
-    // IMPORTANT:
-    // Always use the amount actually paid by Stripe.
-    // This keeps historical payments accurate even if
-    // pricing changes later.
-    const amountPaid = (session.amount_total || 0) / 100;
-
-    const paymentReference = session.payment_intent
-      ? String(session.payment_intent)
-      : session.id;
-
-    // ==================================================
-    // APPLICATION FEE
-    // ==================================================
-
-    if (paymentType === 'application_fee') {
-      if (application.applicationFeeStatus === 'Paid') {
-        console.log('⚠️ Application fee already processed:', applicationId);
-      } else {
-        application.applicationFeeStatus = 'Paid';
-
-        application.applicationFeeAmount = amountPaid;
-
-        application.applicationFeeReference = paymentReference;
-
-        application.applicationFeeDate = new Date();
-
-        application.applicationFeePaymentMethod = 'stripe';
-
-        application.status = 'Pending';
-
-        await application.save();
-
-        console.log('======================================');
-        console.log('✅ APPLICATION FEE PAYMENT CONFIRMED');
-        console.log(`Application ID: ${applicationId}`);
-        console.log(`Amount Paid: $${amountPaid.toFixed(2)}`);
-        console.log(`Email: ${application.email}`);
-        console.log('======================================');
-      }
-    }
-
-    // ==================================================
-    // INITIATION PAYMENT
-    // ==================================================
-
-    if (paymentType === 'initiation_fee') {
-      if (application.paymentStatus === 'Paid') {
-        console.log('⚠️ Initiation payment already processed:', applicationId);
-      } else {
-        application.paymentStatus = 'Paid';
-
-        application.paymentMethod = 'stripe';
-
-        application.paymentReference = paymentReference;
-
-        application.paymentDate = new Date();
-
-        application.paymentAmount = amountPaid;
-
-        if (
-          packageName === 'Basic' ||
-          packageName === 'Standard' ||
-          packageName === 'Premium'
-        ) {
-          application.initiationPackage = packageName;
-        }
-
-        application.status = 'Paid';
-
-        await application.save();
-
-        console.log('======================================');
-        console.log('✅ INITIATION PAYMENT CONFIRMED');
-        console.log(`Application ID: ${applicationId}`);
-        console.log(`Package: ${packageName}`);
-        console.log(`Amount Paid: $${amountPaid.toFixed(2)}`);
-        console.log(`Email: ${application.email}`);
-        console.log('======================================');
-      }
-    }
-  }
-
-  // ======================================================
-  // PAYMENT FAILED
-  // ======================================================
-
-  if (event.type === 'payment_intent.payment_failed') {
-    const paymentIntent = event.data.object as Stripe.PaymentIntent;
-
-    console.log('❌ Membership Stripe payment failed:', paymentIntent.id);
-  }
-
-  res.status(200).json({
-    success: true,
-    received: true,
-  });
-};
-
-// ======================================================
 // VERIFY STRIPE PAYMENT
 // ======================================================
 
@@ -925,90 +892,7 @@ export const verifyPayment = async (
       return;
     }
 
-    const applicationId = session.metadata?.applicationId;
-
-    const paymentType = session.metadata?.paymentType;
-
-    if (!applicationId || !paymentType) {
-      res.status(400).json({
-        success: false,
-        message: 'Payment metadata is missing.',
-      });
-      return;
-    }
-
-    const application = await MembershipApplication.findById(applicationId);
-
-    if (!application) {
-      res.status(404).json({
-        success: false,
-        message: 'Membership application not found.',
-      });
-      return;
-    }
-
-    // Always record the actual Stripe amount paid.
-    const amountPaid = (session.amount_total || 0) / 100;
-
-    const paymentReference = session.payment_intent
-      ? String(session.payment_intent)
-      : session.id;
-
-    // ==================================================
-    // APPLICATION FEE
-    // ==================================================
-
-    if (
-      paymentType === 'application_fee' &&
-      application.applicationFeeStatus !== 'Paid'
-    ) {
-      application.applicationFeeStatus = 'Paid';
-
-      application.applicationFeeAmount = amountPaid;
-
-      application.applicationFeeReference = paymentReference;
-
-      application.applicationFeeDate = new Date();
-
-      application.applicationFeePaymentMethod = 'stripe';
-
-      application.status = 'Pending';
-
-      await application.save();
-    }
-
-    // ==================================================
-    // INITIATION PAYMENT
-    // ==================================================
-
-    if (
-      paymentType === 'initiation_fee' &&
-      application.paymentStatus !== 'Paid'
-    ) {
-      application.paymentStatus = 'Paid';
-
-      application.paymentMethod = 'stripe';
-
-      application.paymentReference = paymentReference;
-
-      application.paymentDate = new Date();
-
-      application.paymentAmount = amountPaid;
-
-      const packageName = session.metadata?.packageName;
-
-      if (
-        packageName === 'Basic' ||
-        packageName === 'Standard' ||
-        packageName === 'Premium'
-      ) {
-        application.initiationPackage = packageName;
-      }
-
-      application.status = 'Paid';
-
-      await application.save();
-    }
+    await processMembershipCheckout(session);
 
     res.redirect(`${process.env.CLIENT_URL}/payment-success`);
   } catch (error: any) {

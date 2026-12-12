@@ -9,7 +9,6 @@ import { sendOrderReceiptEmail } from '../utils/sendEmail';
 
 import {
   deleteOne,
-  getAll,
   getMine,
   getOne,
   getTotalModelPerTime,
@@ -18,36 +17,55 @@ import {
 } from './handlerFactory';
 
 import { CartItem, PeriodKey } from '../types';
+import APIFeatures from '../utils/apiFeatures';
+
+const verifiedPaymentFilter = {
+  $or: [
+    { 'paymentInfo.status': 'paid' },
+    {
+      'paymentInfo.status': { $exists: false },
+      paidAt: { $exists: true },
+    },
+  ],
+};
 
 // ======================================================
 // ORDER STATISTICS
 // ======================================================
 
-export const orderPerTime = getTotalModelPerTime(Order, [
-  {
-    field: 'Total Items Ordered',
-    acc: '$total_items',
-  },
-  {
-    field: 'Total Sale',
-    acc: '$total_amount',
-  },
-]);
+export const orderPerTime = getTotalModelPerTime(
+  Order,
+  [
+    {
+      field: 'Total Items Ordered',
+      acc: '$total_items',
+    },
+    {
+      field: 'Total Sale',
+      acc: '$total_amount',
+    },
+  ],
+  verifiedPaymentFilter,
+);
 
-export const percentageChangeOrder = percentageChangeModel(Order, [
-  {
-    field: 'Total Items Ordered',
-    acc: '$total_items',
-  },
-  {
-    field: 'Total Sale',
-    acc: '$total_amount',
-  },
-  {
-    field: 'Total Orders',
-    acc: 1,
-  },
-]);
+export const percentageChangeOrder = percentageChangeModel(
+  Order,
+  [
+    {
+      field: 'Total Items Ordered',
+      acc: '$total_items',
+    },
+    {
+      field: 'Total Sale',
+      acc: '$total_amount',
+    },
+    {
+      field: 'Total Orders',
+      acc: 1,
+    },
+  ],
+  verifiedPaymentFilter,
+);
 
 // ======================================================
 // PICK TIME
@@ -169,11 +187,16 @@ export const aggregateOrders = catchAsync(
   async (req: Request, res: Response) => {
     const data = await Order.aggregate([
       {
-        $match: pickTime(
-          req.query.period as PeriodKey,
-          req.query.customTimeStart as moment.unitOfTime.StartOf,
-          req.query.customTimeEnd as moment.unitOfTime.StartOf,
-        ),
+        $match: {
+          $and: [
+            pickTime(
+              req.query.period as PeriodKey,
+              req.query.customTimeStart as moment.unitOfTime.StartOf,
+              req.query.customTimeEnd as moment.unitOfTime.StartOf,
+            ),
+            verifiedPaymentFilter,
+          ],
+        },
       },
 
       {
@@ -258,11 +281,16 @@ export const aggregateOrders = catchAsync(
 export const bestSellers = catchAsync(async (req: Request, res: Response) => {
   const data = await Order.aggregate([
     {
-      $match: pickTime(
-        req.query.period as PeriodKey,
-        req.query.customTimeStart as moment.unitOfTime.StartOf,
-        req.query.customTimeEnd as moment.unitOfTime.StartOf,
-      ),
+      $match: {
+        $and: [
+          pickTime(
+            req.query.period as PeriodKey,
+            req.query.customTimeStart as moment.unitOfTime.StartOf,
+            req.query.customTimeEnd as moment.unitOfTime.StartOf,
+          ),
+          verifiedPaymentFilter,
+        ],
+      },
     },
 
     {
@@ -351,7 +379,31 @@ export const getMyOrders = getMine(Order);
 
 export const getOrder = getOne(Order);
 
-export const getAllOrders = getAll(Order);
+export const getAllOrders = catchAsync(
+  async (req: Request, res: Response): Promise<void> => {
+    const visiblePaymentFilter = {
+      $or: [
+        { 'paymentInfo.gateway': { $ne: 'stripe' } },
+        { 'paymentInfo.status': 'paid' },
+      ],
+    };
+    const features = new APIFeatures(
+      Order.find(visiblePaymentFilter),
+      req.query as Record<string, string>,
+    )
+      .filter()
+      .sort()
+      .limitFields()
+      .paginate();
+    const orders = await features.query;
+
+    res.status(200).json({
+      status: 'success',
+      results: orders.length,
+      data: orders,
+    });
+  },
+);
 
 export const updateOrder = updateOne(Order);
 

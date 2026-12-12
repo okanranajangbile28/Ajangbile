@@ -4,6 +4,8 @@ import Order from '../models/orderModel';
 import catchAsync from '../utils/catchAsync';
 import { CartItem } from '../types';
 import { sendOrderReceiptEmail } from '../utils/sendEmail';
+import { receiveStripeWebhook } from '../services/stripeWebhookIngress';
+import { validatePaidCheckoutSession } from '../services/stripeCheckoutValidation';
 
 const stripe = process.env.STRIPE_SECRET_KEY
   ? new Stripe(process.env.STRIPE_SECRET_KEY)
@@ -78,6 +80,11 @@ export const getCheckoutSession = catchAsync(async (req, res) => {
     return;
   }
 
+  const expectedAmountCents = validLineItems.reduce(
+    (total, item) => total + item.price_data.unit_amount * item.quantity,
+    0,
+  );
+
   // ====================================================
   // CREATE STRIPE CHECKOUT SESSION
   // ====================================================
@@ -88,6 +95,11 @@ export const getCheckoutSession = catchAsync(async (req, res) => {
     mode: 'payment',
 
     line_items: validLineItems,
+
+    metadata: {
+      paymentType: 'shop',
+      expectedAmountCents: String(expectedAmountCents),
+    },
 
     billing_address_collection: 'required',
 
@@ -344,7 +356,7 @@ export const getCheckoutSession = catchAsync(async (req, res) => {
 // PROCESS COMPLETED CHECKOUT
 // ======================================================
 
-const processCompletedCheckout = async (
+export const processCompletedCheckout = async (
   session: Stripe.Checkout.Session,
 ): Promise<void> => {
   if (!stripe) {
@@ -352,7 +364,7 @@ const processCompletedCheckout = async (
     return;
   }
 
-  console.log('💳 Processing completed Stripe checkout:', session.id);
+  const amountCents = validatePaidCheckoutSession(session);
 
   // ====================================================
   // PREVENT DUPLICATE ORDERS
@@ -363,7 +375,6 @@ const processCompletedCheckout = async (
   });
 
   if (existingOrder) {
-    console.log('⚠️ Order already exists:', session.id);
     return;
   }
 
@@ -433,11 +444,14 @@ const processCompletedCheckout = async (
     // ==================================================
 
     orderItems.push({
-      productName: databaseProduct.productName,
+      productName: product.name || databaseProduct.productName,
 
-      price: databaseProduct.price,
+      price:
+        (item.amount_total || 0) /
+        Math.max(1, Number(item.quantity || 1)) /
+        100,
 
-      image: databaseProduct.images?.[0] || '',
+      image: product.images?.[0] || databaseProduct.images?.[0] || '',
 
       productID: databaseProduct._id,
 
@@ -487,7 +501,7 @@ const processCompletedCheckout = async (
   // TOTALS
   // ====================================================
 
-  const totalAmount = (session.amount_total || 0) / 100;
+  const totalAmount = amountCents / 100;
 
   const subtotal = (session.amount_subtotal || session.amount_total || 0) / 100;
 
@@ -541,15 +555,13 @@ const processCompletedCheckout = async (
       });
 
       if (existingOrder) {
-        console.log(
-          'Stripe webhook duplicate ignored; order already exists:',
-          session.id,
-        );
         return;
       }
     }
 
-    console.error('❌ Failed to save Stripe order:', error);
+    console.error('[StripeOrder] Failed to save paid order.', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
     throw error;
   }
 
@@ -583,128 +595,29 @@ const processCompletedCheckout = async (
       totalAmount,
     });
 
-    console.log('📧 Order receipt email sent.');
   } catch (emailError) {
-    console.error('❌ Order was saved, but receipt email failed:');
-
-    console.error(emailError);
+    console.error('[StripeOrder] Receipt email attempt failed.', {
+      errorName:
+        emailError instanceof Error ? emailError.name : 'UnknownError',
+    });
   }
 
   // ====================================================
   // SUCCESS LOG
   // ====================================================
 
-  console.log('======================================');
-
-  console.log('✅ STRIPE ORDER SAVED');
-
-  console.log(`Order ID: ${order._id}`);
-
-  console.log(`Stripe ID: ${session.id}`);
-
-  console.log(`Amount: ${totalAmount}`);
-
-  console.log(`Customer: ${email}`);
-
-  console.log('======================================');
+  console.info('[StripeOrder] Paid order recorded.', {
+    orderId: String(order._id),
+    amount: totalAmount,
+  });
 };
 
 // ======================================================
 // STRIPE WEBHOOK
 // ======================================================
 
-export const webhookCheckout = async (req: any, res: any) => {
-  if (!stripe) {
-    return res.status(500).json({
-      status: 'error',
-      message: 'Stripe is not configured.',
-    });
-  }
-
-  const signature = req.headers['stripe-signature'];
-
-  if (!signature) {
-    return res.status(400).json({
-      status: 'fail',
-      message: 'Missing Stripe signature.',
-    });
-  }
-
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-
-  if (!webhookSecret) {
-    console.error('❌ STRIPE_WEBHOOK_SECRET is missing.');
-
-    return res.status(500).json({
-      status: 'error',
-      message: 'Stripe webhook secret is not configured.',
-    });
-  }
-
-  // ====================================================
-  // VERIFY STRIPE WEBHOOK SIGNATURE
-  // ====================================================
-
-  let event: Stripe.Event;
-
-  try {
-    event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
-  } catch (error) {
-    console.error('❌ Stripe webhook signature verification failed.');
-    console.error(error);
-
-    return res.status(400).json({
-      status: 'fail',
-      message: 'Invalid Stripe webhook signature.',
-    });
-  }
-
-  console.log(`🔔 Stripe event received: ${event.type}`);
-
-  // ====================================================
-  // PROCESS COMPLETED CHECKOUT BEFORE ACKNOWLEDGMENT
-  // ====================================================
-
-  if (event.type === 'checkout.session.completed') {
-    const session = event.data.object as Stripe.Checkout.Session;
-
-    try {
-      await processCompletedCheckout(session);
-
-      console.log('✅ Stripe checkout processing completed:', session.id);
-
-      return res.status(200).json({
-        status: 'success',
-        received: true,
-      });
-    } catch (error) {
-      console.error('❌ Stripe checkout processing failed:');
-      console.error(error);
-
-      return res.status(500).json({
-        status: 'error',
-        message: 'Order processing failed. Stripe should retry the webhook.',
-      });
-    }
-  }
-
-  // ====================================================
-  // PAYMENT FAILED
-  // ====================================================
-
-  if (event.type === 'payment_intent.payment_failed') {
-    console.log('❌ Stripe payment failed.');
-  }
-
-  // ====================================================
-  // ACKNOWLEDGE OTHER VERIFIED EVENTS
-  // ====================================================
-
-  return res.status(200).json({
-    status: 'success',
-    received: true,
-  });
-};
+export const webhookCheckout = async (req: any, res: any): Promise<void> =>
+  receiveStripeWebhook(req, res, 'STRIPE_WEBHOOK_SECRET');
 
 // ======================================================
 // EXISTING PLACEHOLDER FUNCTIONS
