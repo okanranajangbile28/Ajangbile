@@ -17,6 +17,7 @@ import {
   scheduleAndSendInitiation,
   resendInitiationEmail,
   resendApprovalEmail,
+  updateApprovedApplicationEmail,
   submitApplicationFeeBankTransfer,
   verifyBankTransfer,
 } from '../controllers/membershipApplicationController';
@@ -123,6 +124,9 @@ router.patch('/approve/:id', approveApplication);
 
 // Resend Approval Email
 router.post('/resend-approval-email/:id', resendApprovalEmail);
+
+// Update only the contact email for an approved applicant
+router.patch('/update-email/:id', updateApprovedApplicationEmail);
 
 // Mark Applicant as Paid
 router.patch('/mark-paid/:id', markAsPaid);

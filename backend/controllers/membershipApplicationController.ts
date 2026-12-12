@@ -631,6 +631,109 @@ export const approveApplication = async (
 // RESEND APPROVAL EMAIL
 // ======================================================
 
+export const updateApprovedApplicationEmail = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    const applicationId = req.params.id;
+    const requestKeys = Object.keys(req.body || {});
+
+    if (!/^[a-f\d]{24}$/i.test(applicationId)) {
+      res.status(400).json({
+        success: false,
+        message: 'A valid application ID is required.',
+      });
+      return;
+    }
+
+    if (
+      requestKeys.length !== 2 ||
+      !requestKeys.includes('email') ||
+      !requestKeys.includes('expectedCurrentEmail') ||
+      typeof req.body.email !== 'string' ||
+      typeof req.body.expectedCurrentEmail !== 'string'
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'Only the new email address and current email are accepted.',
+      });
+      return;
+    }
+
+    const email = req.body.email.trim().toLowerCase();
+    const expectedCurrentEmail = req.body.expectedCurrentEmail
+      .trim()
+      .toLowerCase();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (
+      email.length > 254 ||
+      expectedCurrentEmail.length > 254 ||
+      !emailPattern.test(email) ||
+      !emailPattern.test(expectedCurrentEmail)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'Enter a valid email address.',
+      });
+      return;
+    }
+
+    const application = await MembershipApplication.findById(applicationId);
+
+    if (!application) {
+      res.status(404).json({
+        success: false,
+        message: 'Application not found.',
+      });
+      return;
+    }
+
+    if (
+      application.status !== 'Accepted' ||
+      application.applicationFeeStatus !== 'Paid'
+    ) {
+      res.status(400).json({
+        success: false,
+        message:
+          'Only approved applicants with a paid application fee can be updated here.',
+      });
+      return;
+    }
+
+    if (application.email.trim().toLowerCase() !== expectedCurrentEmail) {
+      res.status(409).json({
+        success: false,
+        message:
+          'The applicant email has changed. Refresh the approved applicants list and try again.',
+      });
+      return;
+    }
+
+    application.email = email;
+    await application.save();
+
+    res.status(200).json({
+      success: true,
+      message:
+        'Applicant email updated. Review the address, then resend the approval email separately.',
+      application: {
+        _id: String(application._id),
+        email: application.email,
+      },
+    });
+  } catch {
+    console.error('Approved applicant email update failed.');
+
+    res.status(500).json({
+      success: false,
+      message:
+        'Unable to update applicant email. Refresh and verify the current address before trying again.',
+    });
+  }
+};
+
 export const resendApprovalEmail = async (
   req: Request,
   res: Response,
