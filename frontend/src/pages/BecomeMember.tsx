@@ -239,6 +239,9 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
+const isNetworkFailure = (error: unknown): boolean =>
+  error instanceof TypeError &&
+  /failed to fetch|networkerror|load failed/i.test(error.message);
 
 const initialForm: FormState = {
   fullName: "",
@@ -710,7 +713,9 @@ const BecomeMember = () => {
         console.error("Bank transfer submission error:", err);
 
         setError(
-          "Your application was created, but we could not submit the bank transfer details. Please contact support.",
+          isNetworkFailure(err)
+            ? "Your application was created, but we could not confirm the receipt upload. Check your connection and use a JPEG, PNG, or WebP receipt no larger than 5 MB. Contact the Membership Committee before resubmitting."
+            : "Your application was created, but we could not submit the bank transfer details. Please contact support.",
         );
 
         setBankTransferSubmitting(false);
@@ -720,9 +725,11 @@ const BecomeMember = () => {
       console.error("Membership application error:", err);
 
       setError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong while creating your application. Please try again.",
+        isNetworkFailure(err)
+          ? "We could not confirm that your application was received. Check your connection and use JPEG, PNG, or WebP images no larger than 5 MB. If you already submitted once, contact the Membership Committee before trying again to avoid a duplicate application."
+          : err instanceof Error
+            ? err.message
+            : "Something went wrong while creating your application. Please try again.",
       );
 
       setLoading(false);
