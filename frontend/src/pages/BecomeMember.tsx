@@ -233,6 +233,13 @@ interface FormState {
   ndaAccepted: boolean;
 }
 
+const MAX_UPLOAD_SIZE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
 const initialForm: FormState = {
   fullName: "",
   gender: "",
@@ -371,15 +378,25 @@ const BecomeMember = () => {
 
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      setError("Please upload an image file.");
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setError("Please upload a JPEG, PNG, or WebP image.");
       e.target.value = "";
+      if (type === "photo") {
+        setPhoto(null);
+      } else {
+        setSignature(null);
+      }
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
-      setError("The uploaded image must be smaller than 10MB.");
+    if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+      setError("Each image must be no larger than 5 MB.");
       e.target.value = "";
+      if (type === "photo") {
+        setPhoto(null);
+      } else {
+        setSignature(null);
+      }
       return;
     }
 
@@ -403,26 +420,21 @@ const BecomeMember = () => {
 
     if (!file) return;
 
-    const allowedTypes = [
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "application/pdf",
-    ];
-
-    if (!allowedTypes.includes(file.type)) {
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
       setError(
-        "Please upload your payment receipt as a JPG, PNG, WEBP image or PDF.",
+        "Please upload your payment receipt as a JPEG, PNG, or WebP image.",
       );
 
       e.target.value = "";
+      setBankTransferReceipt(null);
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
-      setError("Payment receipt must be smaller than 10MB.");
+    if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+      setError("Payment receipt must be no larger than 5 MB.");
 
       e.target.value = "";
+      setBankTransferReceipt(null);
       return;
     }
 
@@ -975,12 +987,12 @@ const BecomeMember = () => {
           <Section title="Passport Photograph">
             <Field label="Passport Photograph" className="md:col-span-2">
               <p className="text-gray-600 mb-3">
-                Upload a clear passport photograph.
+                Upload a clear JPEG, PNG, or WebP passport photograph (5 MB maximum).
               </p>
 
               <input
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 required
                 onChange={(e) => handleFile(e, "photo")}
                 className="border rounded-xl p-3 w-full"
@@ -1001,12 +1013,12 @@ const BecomeMember = () => {
           <Section title="Signature">
             <Field label="Handwritten Signature" className="md:col-span-2">
               <p className="text-gray-600 mb-3">
-                Upload your handwritten signature.
+                Upload a JPEG, PNG, or WebP image of your handwritten signature (5 MB maximum).
               </p>
 
               <input
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 required
                 onChange={(e) => handleFile(e, "signature")}
                 className="border rounded-xl p-3 w-full"
@@ -1244,13 +1256,13 @@ const BecomeMember = () => {
                         </label>
 
                         <p className="text-sm text-gray-600 mb-3">
-                          Upload a screenshot, image or PDF showing your{" "}
+                          Upload a JPEG, PNG, or WebP image showing your{" "}
                           {displayApplicationFee} bank transfer.
                         </p>
 
                         <input
                           type="file"
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                          accept="image/jpeg,image/png,image/webp"
                           onChange={handleBankTransferReceipt}
                           className="border rounded-xl p-3 w-full bg-white"
                         />
