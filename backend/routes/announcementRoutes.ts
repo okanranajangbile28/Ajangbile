@@ -4,6 +4,8 @@ import rateLimit from 'express-rate-limit';
 import {
   createAnnouncement,
   getAnnouncements,
+  getAdminAnnouncements,
+  getMemberEvents,
   updateAnnouncement,
   deleteAnnouncement,
 } from '../controllers/announcementController';
@@ -15,6 +17,7 @@ import {
 } from '../controllers/imageHandler';
 
 import { protect, restrictTo } from '../controllers/authControllers';
+import { protectOgboniMember } from '../middleware/ogboniAuth';
 
 const router = express.Router();
 
@@ -33,11 +36,15 @@ const announcementMutationLimiter = rateLimit({
 // GET ALL
 // =========================
 
+router.get('/member-events', protectOgboniMember, getMemberEvents);
+
 router.get('/', getAnnouncements);
 
 // All announcement writes are restricted to signed-in administrators.
 router.use(protect);
 router.use(restrictTo('admin', 'developer'));
+
+router.get('/admin', getAdminAnnouncements);
 
 // =========================
 // CREATE

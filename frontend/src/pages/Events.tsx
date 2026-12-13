@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
-import { CalendarDays, MapPin, ArrowLeft, Sparkles } from "lucide-react";
-import { Link } from "react-router-dom";
+import {
+  CalendarDays,
+  MapPin,
+  ArrowLeft,
+  Sparkles,
+  Video,
+  ExternalLink,
+} from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 
 import MemberPortalLayout from "../components/member/MemberPortalLayout";
@@ -14,45 +21,58 @@ interface EventItem {
   pinned?: boolean;
   active?: boolean;
   createdAt?: string;
+  meetingJoinUrl?: string;
 }
 
 const Events = () => {
+  const navigate = useNavigate();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const fetchEvents = async () => {
+      const token = localStorage.getItem("ogboniToken");
+
+      if (!token) {
+        navigate("/login", { replace: true });
+        return;
+      }
+
       try {
         const response = await axios.get(
-          `${import.meta.env.VITE_SERVER_URL}/api/announcements`,
+          `${import.meta.env.VITE_SERVER_URL}/api/announcements/member-events`,
+          { headers: { Authorization: `Bearer ${token}` } },
         );
 
-        const data = Array.isArray(response.data?.announcements)
-          ? response.data.announcements
+        const data = Array.isArray(response.data?.events)
+          ? response.data.events
           : [];
 
-        const filtered = data
-          .filter(
-            (item: EventItem) =>
-              item.category === "Event" && item.active !== false,
-          )
-          .sort((a: EventItem, b: EventItem) => {
-            return (
-              new Date(b.createdAt || "").getTime() -
-              new Date(a.createdAt || "").getTime()
-            );
-          });
-
-        setEvents(filtered);
+        setEvents(data);
       } catch (error) {
         console.error("Unable to fetch events:", error);
+        if (
+          axios.isAxiosError(error) &&
+          [401, 403].includes(error.response?.status || 0)
+        ) {
+          localStorage.removeItem("ogboniMember");
+          localStorage.removeItem("ogboniToken");
+          navigate("/login", {
+            replace: true,
+            state: { message: "Please log in again to view member events." },
+          });
+          return;
+        }
+
+        setError("Unable to load events right now. Please try again shortly.");
       } finally {
         setLoading(false);
       }
     };
 
     fetchEvents();
-  }, []);
+  }, [navigate]);
 
   const formatDate = (date?: string) => {
     if (!date) return "";
@@ -99,6 +119,13 @@ const Events = () => {
 
               <p className="text-sm text-gray-500">Loading events...</p>
             </div>
+          </div>
+        ) : error ? (
+          <div
+            role="alert"
+            className="rounded-2xl bg-white px-6 py-12 text-center shadow-sm ring-1 ring-gray-200"
+          >
+            <p className="text-sm text-red-700">{error}</p>
           </div>
         ) : events.length === 0 ? (
           <div className="rounded-2xl bg-white px-6 py-16 text-center shadow-sm ring-1 ring-gray-200">
@@ -162,7 +189,7 @@ const Events = () => {
                   {event.createdAt && (
                     <div className="mt-3 flex items-center gap-2 text-sm font-medium text-purple-800">
                       <CalendarDays size={16} />
-                      {formatDate(event.createdAt)}
+                      Posted {formatDate(event.createdAt)}
                     </div>
                   )}
 
@@ -170,14 +197,28 @@ const Events = () => {
                     <MapPin size={16} className="mt-0.5 shrink-0" />
 
                     <span>
-                      See the event announcement for venue and additional
-                      details.
+                      {event.meetingJoinUrl
+                        ? "Online meeting details are provided below."
+                        : "See the event announcement for venue and additional details."}
                     </span>
                   </div>
 
                   <p className="mt-5 whitespace-pre-line text-sm leading-7 text-gray-600">
                     {event.message}
                   </p>
+
+                  {event.meetingJoinUrl && (
+                    <a
+                      href={event.meetingJoinUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-6 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-purple-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-purple-800 focus:outline-none focus:ring-2 focus:ring-purple-700 focus:ring-offset-2 sm:w-auto"
+                    >
+                      <Video size={18} />
+                      Join Zoom meeting
+                      <ExternalLink size={15} />
+                    </a>
+                  )}
                 </div>
               </article>
             ))}

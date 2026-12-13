@@ -7,6 +7,7 @@ interface Announcement {
   message: string;
   category: string;
   image?: string;
+  meetingJoinUrl?: string;
   pinned?: boolean;
   active?: boolean;
   createdAt?: string;
@@ -17,6 +18,7 @@ interface AnnouncementForm {
   message: string;
   category: string;
   image: File | null;
+  meetingJoinUrl: string;
 }
 
 const getAdminAuthConfig = () => {
@@ -48,9 +50,11 @@ const Announcements = () => {
     message: "",
     category: "Announcement",
     image: null,
+    meetingJoinUrl: "",
   });
 
   const [preview, setPreview] = useState<string>("");
+  const [formError, setFormError] = useState("");
 
   const categories = ["Announcement", "Weekly Update", "Event"];
 
@@ -58,7 +62,10 @@ const Announcements = () => {
     try {
       setLoading(true);
 
-      const res = await axios.get(`${SERVER_URL}/api/announcements`);
+      const res = await axios.get(
+        `${SERVER_URL}/api/announcements/admin`,
+        getAdminAuthConfig(),
+      );
 
       setAnnouncements(
         Array.isArray(res.data.announcements) ? res.data.announcements : [],
@@ -105,9 +112,11 @@ const Announcements = () => {
       message: "",
       category: "Announcement",
       image: null,
+      meetingJoinUrl: "",
     });
 
     setPreview("");
+    setFormError("");
     setEditingId(null);
   };
 
@@ -122,6 +131,10 @@ const Announcements = () => {
       formData.append("title", form.title);
       formData.append("message", form.message);
       formData.append("category", form.category);
+      formData.append(
+        "meetingJoinUrl",
+        form.category === "Event" ? form.meetingJoinUrl.trim() : "",
+      );
 
       if (form.image) {
         formData.append("announcementImage", form.image);
@@ -157,6 +170,11 @@ const Announcements = () => {
       fetchAnnouncements();
     } catch (error) {
       console.error("Announcement save failed", error);
+      setFormError(
+        axios.isAxiosError(error)
+          ? error.response?.data?.message || "Unable to save announcement."
+          : "Unable to save announcement.",
+      );
     } finally {
       setSaving(false);
     }
@@ -169,7 +187,10 @@ const Announcements = () => {
       message: announcement.message,
       category: announcement.category,
       image: null,
+      meetingJoinUrl: announcement.meetingJoinUrl || "",
     });
+
+    setFormError("");
 
     if (announcement.image) {
       setPreview(announcement.image);
@@ -232,6 +253,15 @@ const Announcements = () => {
         </h1>
 
         <form onSubmit={submitAnnouncement} className="space-y-5">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+              {formError}
+            </div>
+          )}
+
           <div>
             <label className="block font-semibold mb-2">Title</label>
 
@@ -274,6 +304,37 @@ const Announcements = () => {
               className="w-full border rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-600"
             />
           </div>
+
+          {form.category === "Event" && (
+            <div>
+              <label
+                htmlFor="meetingJoinUrl"
+                className="mb-2 block font-semibold"
+              >
+                Zoom Meeting Link (optional)
+              </label>
+
+              <input
+                id="meetingJoinUrl"
+                type="url"
+                name="meetingJoinUrl"
+                value={form.meetingJoinUrl}
+                onChange={handleInputChange}
+                placeholder="https://zoom.us/j/..."
+                maxLength={2048}
+                className="w-full rounded-lg border px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-600"
+              />
+
+              <p className="mt-2 text-sm text-gray-600">
+                Create the meeting in Zoom, then paste its HTTPS invitation
+                link here. Only existing Ogboni member portal accounts (the
+                accounts listed under Admin → Ogboni Members) can retrieve this
+                link. Applicants awaiting initiation do not get access through
+                membership-application approval. Include the meeting date,
+                time, and time zone in the event message.
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="block font-semibold mb-2">
@@ -372,6 +433,12 @@ const Announcements = () => {
                     </p>
 
                     <p className="text-gray-700">{announcement.message}</p>
+
+                    {announcement.meetingJoinUrl && (
+                      <p className="text-sm font-medium text-green-700">
+                        Zoom meeting link is configured for approved members.
+                      </p>
+                    )}
 
                     <div className="flex flex-wrap gap-2 pt-4">
                       <button
