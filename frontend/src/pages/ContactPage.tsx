@@ -7,6 +7,7 @@ import {
   MdOutlineLocalPhone,
   MdOutlineEmail,
 } from "react-icons/md";
+import { FaWhatsapp } from "react-icons/fa";
 import { Link } from "react-router-dom";
 
 interface ContactResponse {
@@ -105,24 +106,52 @@ const ContactPage = () => {
                 </span>
               </li>
 
-              <li className="flex gap-[10px] items-center">
+              <li className="flex items-start gap-[10px]">
                 <span className="text-[#4b0082]">
                   <MdOutlineLocalPhone size={30} />
                 </span>
 
-                <Link
-                  to="tel:+2349023323697"
-                  className="font-Manrope font-bold text-[18px] leading-[26px] text-[#011334]"
-                >
-                  +2349023323697
-                </Link>
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <Link
+                      to="tel:+2349049402606"
+                      className="font-Manrope font-bold text-[18px] leading-[26px] text-[#011334]"
+                    >
+                      +2349049402606
+                    </Link>
 
-                <Link
-                  to="tel:+22967321203"
-                  className="font-Manrope font-bold text-[18px] leading-[26px] text-[#011334]"
-                >
-                  +22967321203
-                </Link>
+                    <a
+                      href="https://wa.me/2349049402606"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Chat on WhatsApp at +2349049402606"
+                      title="Chat on WhatsApp"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-green-700 transition hover:bg-green-200 focus:outline-none focus:ring-2 focus:ring-green-600 focus:ring-offset-2"
+                    >
+                      <FaWhatsapp size={21} aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <Link
+                      to="tel:+1447443803572"
+                      className="font-Manrope font-bold text-[18px] leading-[26px] text-[#011334]"
+                    >
+                      +1447443803572
+                    </Link>
+
+                    <a
+                      href="https://wa.me/1447443803572"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Chat on WhatsApp at +1447443803572"
+                      title="Chat on WhatsApp"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-green-700 transition hover:bg-green-200 focus:outline-none focus:ring-2 focus:ring-green-600 focus:ring-offset-2"
+                    >
+                      <FaWhatsapp size={21} aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
               </li>
 
               <li className="flex gap-[10px] items-center">
