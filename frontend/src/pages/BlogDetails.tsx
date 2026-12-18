@@ -56,7 +56,6 @@ const BlogDetails = () => {
           title="Article | Ajangbile Heritage"
           description="Read an article from Ajangbile Heritage."
           canonicalPath={`/blog/${slug || ""}`}
-          robots="noindex, follow"
           pageType="Article"
         />
         <div className="py-24 text-center text-xl">Loading article...</div>

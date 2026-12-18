@@ -308,7 +308,6 @@ export const getRouteMetadata = (pathname: string): StaticSeoMetadata => {
       title: 'Article | Ajangbile Heritage',
       description: 'Read an article from Ajangbile Heritage.',
       pageType: 'Article',
-      robots: 'noindex, follow',
     };
   }
 
@@ -317,7 +316,6 @@ export const getRouteMetadata = (pathname: string): StaticSeoMetadata => {
       title: 'Ogboni Article | Ajangbile Heritage',
       description: 'Read a publicly published Ogboni article.',
       pageType: 'Article',
-      robots: 'noindex, follow',
     };
   }
 
@@ -326,7 +324,6 @@ export const getRouteMetadata = (pathname: string): StaticSeoMetadata => {
       title: 'Product | Ajangbile Heritage',
       description: 'View a product from Ajangbile Heritage.',
       pageType: 'Product',
-      robots: 'noindex, follow',
     };
   }
 

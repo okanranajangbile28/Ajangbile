@@ -72,7 +72,6 @@ const SingleProductPage = () => {
           title="Product | Ajangbile Heritage"
           description="View a product from Ajangbile Heritage."
           canonicalPath={canonicalPath}
-          robots="noindex, follow"
           pageType="Product"
         />
         <Loading />

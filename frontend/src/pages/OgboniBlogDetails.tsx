@@ -76,7 +76,6 @@ const OgboniBlogDetails = () => {
           title="Ogboni Article | Ajangbile Heritage"
           description="Read a publicly published Ogboni article."
           canonicalPath={`/ogboni-blog/${slug || ""}`}
-          robots="noindex, follow"
           pageType="Article"
         />
         <div className="py-24 text-center text-xl">

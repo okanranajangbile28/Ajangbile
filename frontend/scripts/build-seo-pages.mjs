@@ -353,6 +353,18 @@ await verifyRouteHtml('/signup', [
   'content="noindex, follow"',
 ]);
 
+for (const routePath of [
+  '/blog/example-article',
+  '/ogboni-blog/example-article',
+  '/shop/507f1f77bcf86cd799439011',
+]) {
+  assert.notEqual(
+    getRouteMetadata(routePath).robots,
+    'noindex, follow',
+    `Public route ${routePath} must remain indexable while its record is loading.`,
+  );
+}
+
 const robotsTxt = await readFile(path.join(distDirectory, 'robots.txt'), 'utf8');
 assert.match(robotsTxt, /Sitemap:\s+https:\/\/ajangbileheritage\.com\/sitemap\.xml/i);
 
