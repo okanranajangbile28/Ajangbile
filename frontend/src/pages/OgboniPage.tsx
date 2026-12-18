@@ -2,9 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Landmark, UserPlus, ArrowRight } from "lucide-react";
 
-import eldersImage from "../assets/Ogboni-elders.jpg";
-
 const coafnLogo = "/images/coafn-logo.png";
+const eldersImage = "/images/ogboni-elders.jpg";
 
 interface OgboniBlog {
   _id: string;

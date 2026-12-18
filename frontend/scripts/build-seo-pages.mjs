@@ -554,6 +554,7 @@ await verifyRouteHtml('/ogboni', [
   '<link rel="canonical" href="https://ajangbileheritage.com/ogboni" />',
   'Confederation of Ogboni Aborigine Fraternity of Nigeria',
   'data-prerendered-path="/ogboni"',
+  'src="/images/ogboni-elders.jpg"',
   'About COAFN and Ajangbile Heritage',
   'Iledi Ajangbile members&#x27; portal',
   'Ogboni Articles',
@@ -567,6 +568,10 @@ await verifyRouteHtml('/ogboni', [
 const prerenderedOgboniHtml = await readFile(
   path.join(distDirectory, 'seo-snapshots', 'ogboni.html'),
   'utf8',
+);
+assert.ok(
+  !prerenderedOgboniHtml.includes('/src/assets/'),
+  'COAFN HTML must not contain Vite development asset URLs.',
 );
 const jsonLdMatch = prerenderedOgboniHtml.match(
   /<script\b(?=[^>]*\bid="seo-json-ld")(?=[^>]*\btype="application\/ld\+json")[^>]*>([\s\S]*?)<\/script>/i,
