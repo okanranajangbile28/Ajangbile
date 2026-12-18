@@ -1,7 +1,7 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 
-import { Loading } from "../components/global_components";
+import Loading from "../components/global_components/Loading";
 import HomePage from "../pages/HomePage";
 
 const Privacy = lazy(() => import("../pages/Privacy"));
@@ -162,9 +162,15 @@ const AdminBlogForm = lazy(
 // APP
 // ======================================================
 
-const App = () => {
+type AppRoutesProps = {
+  prerenderedOgboniPage?: ReactNode;
+};
+
+export const AppRoutes = ({
+  prerenderedOgboniPage,
+}: AppRoutesProps = {}) => {
   return (
-    <Router>
+    <>
       <RouteSeoManager />
       <ScrollToTop />
 
@@ -236,7 +242,10 @@ const App = () => {
 
             <Route path="/ifa" element={<IfaPage />} />
 
-            <Route path="/ogboni" element={<OgboniPage />} />
+            <Route
+              path="/ogboni"
+              element={prerenderedOgboniPage ?? <OgboniPage />}
+            />
 
             <Route
               path="/ogboni-membership-check"
@@ -477,8 +486,14 @@ const App = () => {
           <Route path="*" element={<ErrorPage />} />
         </Routes>
       </Suspense>
-    </Router>
+    </>
   );
 };
+
+const App = () => (
+  <Router>
+    <AppRoutes />
+  </Router>
+);
 
 export default App;

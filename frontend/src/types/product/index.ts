@@ -12,6 +12,7 @@ export type SingleProductType = {
 	images: string[];
 	totalQuantity: number;
 	unit: string;
+	active?: boolean;
 };
 export type ProductStateType = {
 	isSidebarOpen: boolean;

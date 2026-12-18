@@ -30,46 +30,60 @@ const OgboniBlogDetails = () => {
   const { slug } = useParams<{ slug: string }>();
 
   const [blog, setBlog] = useState<OgboniBlog | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [loadState, setLoadState] = useState<
+    "loading" | "loaded" | "not-found" | "unavailable"
+  >("loading");
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
+    let active = true;
+
     const loadBlog = async () => {
+      setLoadState("loading");
+      setBlog(null);
+
       try {
         const res = await fetch(
           `${import.meta.env.VITE_SERVER_URL}/api/ogboni-blog/${slug}`,
         );
 
-        const data: OgboniBlogResponse = await res.json();
-
-        if (!res.ok) {
-          throw new Error(data.message || "Article not found");
+        if (res.status === 404) {
+          if (active) setLoadState("not-found");
+          return;
         }
 
-        setBlog(data.blog);
+        if (!res.ok) {
+          throw new Error("Article service is temporarily unavailable.");
+        }
+
+        const data: OgboniBlogResponse = await res.json();
+
+        if (!data.blog || typeof data.blog.title !== "string") {
+          throw new Error("Article service returned an invalid response.");
+        }
+
+        if (active) {
+          setBlog(data.blog);
+          setLoadState("loaded");
+        }
 
       } catch (err: unknown) {
         console.error("Failed to load Ogboni article:", err);
-
-        if (err instanceof Error) {
-          setError(err.message);
-        } else {
-          setError("Unable to load article.");
-        }
-      } finally {
-        setLoading(false);
+        if (active) setLoadState("unavailable");
       }
     };
 
     if (slug) {
       loadBlog();
     } else {
-      setError("Article not found.");
-      setLoading(false);
+      setLoadState("not-found");
     }
-  }, [slug]);
+    return () => {
+      active = false;
+    };
+  }, [slug, retryKey]);
 
-  if (loading) {
+  if (loadState === "loading") {
     return (
       <>
         <SeoHead
@@ -85,7 +99,7 @@ const OgboniBlogDetails = () => {
     );
   }
 
-  if (error || !blog) {
+  if (loadState === "not-found") {
     return (
       <>
         <SeoHead
@@ -101,7 +115,7 @@ const OgboniBlogDetails = () => {
           </h1>
 
           <p className="text-gray-600 mb-8">
-            {error || "This Ogboni article could not be found."}
+            This publicly available Ogboni article could not be found.
           </p>
 
           <Link
@@ -110,6 +124,32 @@ const OgboniBlogDetails = () => {
           >
             Back to Ogboni
           </Link>
+        </div>
+      </>
+    );
+  }
+
+  if (loadState === "unavailable" || !blog) {
+    return (
+      <>
+        <SeoHead
+          title="Ogboni Article | Ajangbile Heritage"
+          description="Read a publicly published Ogboni article."
+          canonicalPath={`/ogboni-blog/${slug || ""}`}
+          pageType="Article"
+        />
+        <div className="max-w-4xl mx-auto px-6 py-24 text-center">
+          <h1 className="text-3xl font-bold text-[#4b0082] mb-4">
+            Article temporarily unavailable
+          </h1>
+          <p className="text-gray-600 mb-8">Please try again in a moment.</p>
+          <button
+            type="button"
+            onClick={() => setRetryKey((attempt) => attempt + 1)}
+            className="text-[#4b0082] font-semibold hover:underline"
+          >
+            Try again
+          </button>
         </div>
       </>
     );

@@ -41,7 +41,9 @@ const upsertTag = (html, attribute, key, content) => {
 };
 
 const normalizeDescription = (value) => {
-  const normalized = String(value || '').replace(/\s+/g, ' ').trim();
+  const normalized = String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   if (normalized.length <= 160) {
     return normalized;
@@ -55,7 +57,10 @@ const normalizeDescription = (value) => {
 
 const normalizeCanonicalPath = (pathname) => {
   const pathOnly = String(pathname || '/').split(/[?#]/, 1)[0] || '/';
-  const normalized = `/${pathOnly}`.replace(/^\/\/+/, '/').toLowerCase().replace(/\/+$/, '');
+  const normalized = `/${pathOnly}`
+    .replace(/^\/\/+/, '/')
+    .toLowerCase()
+    .replace(/\/+$/, '');
 
   return normalized || '/';
 };
@@ -93,10 +98,18 @@ const formatPage = (html, metadata, pathname, getJsonLd) => {
     image = imageFallback;
   }
 
-  let output = html.replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtml(title)}</title>`);
+  let output = html.replace(
+    /<title>[^<]*<\/title>/i,
+    `<title>${escapeHtml(title)}</title>`,
+  );
   output = upsertTag(output, 'name', 'description', description);
   output = upsertTag(output, 'name', 'robots', robots);
-  output = upsertTag(output, 'property', 'og:type', metadata.openGraphType || 'website');
+  output = upsertTag(
+    output,
+    'property',
+    'og:type',
+    metadata.openGraphType || 'website',
+  );
   output = upsertTag(output, 'property', 'og:title', title);
   output = upsertTag(output, 'property', 'og:description', description);
   output = upsertTag(output, 'property', 'og:url', canonical);
@@ -114,15 +127,17 @@ const formatPage = (html, metadata, pathname, getJsonLd) => {
   output = upsertTag(output, 'name', 'twitter:description', description);
   output = upsertTag(output, 'name', 'twitter:image', image);
 
-  const canonicalMatcher = /<link\b(?=[^>]*\brel=["']canonical["'])[^>]*\/?\s*>/i;
+  const canonicalMatcher =
+    /<link\b(?=[^>]*\brel=["']canonical["'])[^>]*\/?\s*>/i;
   const canonicalTag = `<link rel="canonical" href="${escapeHtml(canonical)}" />`;
   output = canonicalMatcher.test(output)
     ? output.replace(canonicalMatcher, canonicalTag)
     : output.replace('</head>', `    ${canonicalTag}\n  </head>`);
 
   const jsonLd = serializeJsonLd(getJsonLd(metadata, canonical));
-  const jsonLdTag = `<script type="application/ld+json">${jsonLd}</script>`;
-  const jsonLdMatcher = /<script\b(?=[^>]*\btype=["']application\/ld\+json["'])[^>]*>[\s\S]*?<\/script>/i;
+  const jsonLdTag = `<script id="seo-json-ld" type="application/ld+json">${jsonLd}</script>`;
+  const jsonLdMatcher =
+    /<script\b(?=[^>]*\btype=["']application\/ld\+json["'])[^>]*>[\s\S]*?<\/script>/i;
   output = jsonLdMatcher.test(output)
     ? output.replace(jsonLdMatcher, jsonLdTag)
     : output.replace('</head>', `    ${jsonLdTag}\n  </head>`);
@@ -146,179 +161,366 @@ const routeMetadata = async () => {
   }
 };
 
-const { PUBLIC_SEO_PATHS, STATIC_NOINDEX_PATHS, getRouteMetadata, getJsonLd, createBlogPostingSchema } =
-  await routeMetadata();
+const {
+  PUBLIC_SEO_PATHS,
+  STATIC_NOINDEX_PATHS,
+  getRouteMetadata,
+  getJsonLd,
+  createBlogPostingSchema,
+} = await routeMetadata();
 
-const writeRouteHtml = async (routePath, metadata) => {
+const renderOgboniPage = async () => {
+  const vite = await createServer({
+    configFile: path.join(frontendRoot, 'vite.config.ts'),
+    root: frontendRoot,
+    server: { middlewareMode: true, hmr: false },
+    appType: 'custom',
+    logLevel: 'error',
+  });
+
+  try {
+    const previousLocalStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+      clear: () => {},
+    };
+
+    try {
+      const [
+        react,
+        reactDomServer,
+        reactRouter,
+        reactRedux,
+        appModule,
+        storeModule,
+        translationModule,
+        pageModule,
+      ] = await Promise.all([
+        import('react'),
+        import('react-dom/server'),
+        import('react-router-dom'),
+        import('react-redux'),
+        vite.ssrLoadModule('/src/App/App.tsx'),
+        vite.ssrLoadModule('/src/App/store.ts'),
+        vite.ssrLoadModule('/src/translation/TranslationContext.tsx'),
+        vite.ssrLoadModule('/src/pages/OgboniPage.tsx'),
+      ]);
+      const { createElement, StrictMode } = react;
+      const tree = createElement(
+        StrictMode,
+        null,
+        createElement(
+          reactRedux.Provider,
+          { store: storeModule.default },
+          createElement(
+            translationModule.TranslationProvider,
+            { deferStoredLanguage: true },
+            createElement(
+              reactRouter.StaticRouter,
+              { location: '/ogboni' },
+              createElement(appModule.AppRoutes, {
+                prerenderedOgboniPage: createElement(pageModule.default),
+              }),
+            ),
+          ),
+        ),
+      );
+
+      return reactDomServer.renderToString(tree);
+    } finally {
+      if (typeof previousLocalStorage === 'undefined') {
+        delete globalThis.localStorage;
+      } else {
+        globalThis.localStorage = previousLocalStorage;
+      }
+    }
+  } finally {
+    await vite.close();
+  }
+};
+
+const ogboniPageHtml = await renderOgboniPage();
+
+const writeRouteHtml = async (routePath, metadata, options = {}) => {
   const normalizedPath = normalizeCanonicalPath(routePath);
   const segments = normalizedPath.split('/').filter(Boolean);
-  const destination = path.join(distDirectory, ...segments, 'index.html');
-  const output = formatPage(baseHtml, metadata, normalizedPath, getJsonLd);
+  const destination =
+    normalizedPath === '/ogboni'
+      ? path.join(distDirectory, 'seo-snapshots', 'ogboni.html')
+      : path.join(distDirectory, ...segments, 'index.html');
+  let html = baseHtml;
+
+  if (options.prerenderedBody) {
+    const rootMarkup = `<div id="root" data-prerendered-path="${escapeHtml(normalizedPath)}">${options.prerenderedBody}</div>`;
+    const rootMatcher = /<div\s+id="root"><\/div>/i;
+
+    assert.match(
+      html,
+      rootMatcher,
+      'The Vite entry HTML must contain an empty root element.',
+    );
+    html = html.replace(rootMatcher, rootMarkup);
+  }
+
+  const output = formatPage(html, metadata, normalizedPath, getJsonLd);
 
   await mkdir(path.dirname(destination), { recursive: true });
   await writeFile(destination, output, 'utf8');
 };
 
-const staticRoutes = [...new Set([...PUBLIC_SEO_PATHS, ...STATIC_NOINDEX_PATHS])];
+const staticRoutes = [
+  ...new Set([...PUBLIC_SEO_PATHS, ...STATIC_NOINDEX_PATHS]),
+];
 
 for (const routePath of staticRoutes) {
-  await writeRouteHtml(routePath, getRouteMetadata(routePath));
+  await writeRouteHtml(
+    routePath,
+    getRouteMetadata(routePath),
+    routePath === '/ogboni' ? { prerenderedBody: ogboniPageHtml } : {},
+  );
 }
 
-const fetchJson = async (resourcePath) => {
-  if (!serverUrl) {
-    return undefined;
-  }
-
-  const response = await fetch(`${serverUrl}${resourcePath}`, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(15000),
-  });
-
-  if (!response.ok) {
-    throw new Error('A public content request failed.');
-  }
-
-  return response.json();
-};
-
 let dynamicPageCount = 0;
+const snapshotEndpoints = [
+  { path: '/api/blog-v2', valid: (data) => Array.isArray(data?.blogs) },
+  { path: '/api/ogboni-blog', valid: (data) => Array.isArray(data?.blogs) },
+  { path: '/api/products', valid: (data) => Array.isArray(data?.data) },
+];
+const requireDynamicSnapshots =
+  process.env.SEO_REQUIRE_DYNAMIC_SNAPSHOTS?.trim().toLowerCase() === 'true';
+const snapshotResults = await Promise.all(
+  snapshotEndpoints.map(async ({ path: endpointPath, valid }) => {
+    try {
+      if (!serverUrl) {
+        throw new Error('VITE_SERVER_URL is not configured.');
+      }
 
-try {
-  const [blogResponse, ogboniResponse, productResponse] = await Promise.all([
-    fetchJson('/api/blog-v2'),
-    fetchJson('/api/ogboni-blog'),
-    fetchJson('/api/products'),
-  ]);
-  const publicArticles = Array.isArray(blogResponse?.blogs)
-    ? blogResponse.blogs.filter(
-        (article) => article?.published === true && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.slug || ''),
-      )
-    : [];
-  const publicOgboniArticles = Array.isArray(ogboniResponse?.blogs)
-    ? ogboniResponse.blogs.filter(
-        (article) => article?.published === true && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.slug || ''),
-      )
-    : [];
-  const publicProducts = Array.isArray(productResponse?.data)
-    ? productResponse.data.filter(
-        (product) => /^[a-f\d]{24}$/i.test(product?._id || '') && product?.active !== false,
-      )
-    : [];
+      const response = await fetch(`${serverUrl}${endpointPath}`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(90000),
+      });
 
-  for (const article of publicArticles) {
-    const pathname = `/blog/${article.slug}`;
-    const url = canonicalUrl(pathname);
-    const metadata = {
-      title: `${article.title} | Ajangbile Heritage`,
-      description: article.excerpt || article.title,
-      canonicalPath: pathname,
-      pageType: 'WebPage',
-      openGraphType: 'article',
-      image: article.coverImage || imageFallback,
-      imageAlt: article.title,
-      breadcrumbs: [
-        { name: 'Home', path: '/' },
-        { name: 'Blog', path: '/blog' },
-        { name: article.title, path: pathname },
-      ],
-      jsonLd: [
-        createBlogPostingSchema({
-          title: article.title,
-          description: article.excerpt || article.title,
-          url,
-          image: article.coverImage,
-          author: article.author,
-          datePublished: article.createdAt,
-          dateModified: article.updatedAt,
-        }),
-      ],
-    };
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
 
-    await writeRouteHtml(pathname, metadata);
-    dynamicPageCount += 1;
-  }
+      const data = await response.json();
 
-  for (const article of publicOgboniArticles) {
-    const pathname = `/ogboni-blog/${article.slug}`;
-    const url = canonicalUrl(pathname);
-    const metadata = {
-      title: `${article.title} | Ogboni | Ajangbile Heritage`,
-      description: article.excerpt || article.title,
-      canonicalPath: pathname,
-      pageType: 'WebPage',
-      openGraphType: 'article',
-      image: article.coverImage || imageFallback,
-      imageAlt: article.title,
-      breadcrumbs: [
-        { name: 'Home', path: '/' },
-        { name: 'COAFN', path: '/ogboni' },
-        { name: article.title, path: pathname },
-      ],
-      jsonLd: [
-        createBlogPostingSchema({
-          title: article.title,
-          description: article.excerpt || article.title,
-          url,
-          image: article.coverImage,
-          author: article.author,
-          datePublished: article.createdAt,
-          dateModified: article.updatedAt,
-        }),
-      ],
-    };
+      if (!valid(data)) {
+        throw new Error('Unexpected public API response shape.');
+      }
 
-    await writeRouteHtml(pathname, metadata);
-    dynamicPageCount += 1;
-  }
+      return { endpointPath, data };
+    } catch (error) {
+      let reason = 'request failed before a valid response was received';
+      const causeCode =
+        typeof error === 'object' && error !== null && 'cause' in error
+          ? error.cause?.code
+          : undefined;
 
-  for (const product of publicProducts) {
-    const pathname = `/shop/${product._id.toLowerCase()}`;
-    const url = canonicalUrl(pathname);
-    const image = Array.isArray(product.images)
-      ? product.images.filter((candidate) => typeof candidate === 'string' && candidate.startsWith('https://'))
-      : [];
-    const metadata = {
-      title: `${product.productName} | Ajangbile Heritage`,
-      description: product.description || product.productName,
-      canonicalPath: pathname,
-      pageType: 'WebPage',
-      image: image[0] || imageFallback,
-      imageAlt: product.productName,
-      breadcrumbs: [
-        { name: 'Home', path: '/' },
-        { name: 'Shop', path: '/shop' },
-        { name: product.productName, path: pathname },
-      ],
-      jsonLd: [
-        {
-          '@type': 'Product',
-          '@id': `${url}#product`,
-          name: product.productName,
-          description: product.description,
-          ...(image.length ? { image } : {}),
-          category: product.category,
-          brand: { '@id': `${siteOrigin}/#organization` },
-          offers: {
-            '@type': 'Offer',
-            url,
-            price: Number(product.price).toFixed(2),
-            priceCurrency: 'USD',
-            availability: `https://schema.org/${
-              product.totalQuantity > 0 ? 'InStock' : 'OutOfStock'
-            }`,
-          },
-        },
-      ],
-    };
+      if (error instanceof Error && /^HTTP \d{3}$/.test(error.message)) {
+        reason = error.message;
+      } else if (error instanceof Error && error.name === 'TimeoutError') {
+        reason = 'request timed out after 90 seconds';
+      } else if (
+        typeof causeCode === 'string' &&
+        /^[A-Z0-9_]{1,32}$/.test(causeCode)
+      ) {
+        reason = `network connection failed (${causeCode})`;
+      } else if (
+        error instanceof Error &&
+        error.message === 'VITE_SERVER_URL is not configured.'
+      ) {
+        reason = 'VITE_SERVER_URL is not configured for the build';
+      } else if (
+        error instanceof Error &&
+        error.message === 'Unexpected public API response shape.'
+      ) {
+        reason = error.message;
+      }
 
-    await writeRouteHtml(pathname, metadata);
-    dynamicPageCount += 1;
-  }
-} catch {
-  console.warn(
-    '[SEO] Dynamic article and product metadata snapshots were skipped because the public API was unavailable during this build.',
+      console.warn(
+        `[SEO] Dynamic snapshots for ${endpointPath} were skipped because ${reason}. This does not distinguish a build-network restriction from a production API outage.`,
+      );
+
+      return { endpointPath, error };
+    }
+  }),
+);
+
+const snapshotFailures = snapshotResults.filter((result) => result.error);
+
+if (requireDynamicSnapshots && snapshotFailures.length > 0) {
+  throw new Error(
+    `[SEO] SEO_REQUIRE_DYNAMIC_SNAPSHOTS=true and ${snapshotFailures.length} public content endpoint(s) did not return valid data.`,
   );
+}
+
+const snapshotData = new Map(
+  snapshotResults
+    .filter((result) => result.data)
+    .map((result) => [result.endpointPath, result.data]),
+);
+const articleSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const uniquePublishedArticles = (articles) => {
+  const seenSlugs = new Set();
+
+  return articles.filter((article) => {
+    const slug = typeof article?.slug === 'string' ? article.slug : '';
+    const validArticle =
+      article?.published === true &&
+      articleSlugPattern.test(slug) &&
+      typeof article.title === 'string' &&
+      article.title.trim().length > 0 &&
+      !seenSlugs.has(slug);
+
+    if (validArticle) {
+      seenSlugs.add(slug);
+    }
+
+    return validArticle;
+  });
+};
+const blogResponse = snapshotData.get('/api/blog-v2');
+const ogboniResponse = snapshotData.get('/api/ogboni-blog');
+const productResponse = snapshotData.get('/api/products');
+const publicArticles = uniquePublishedArticles(blogResponse?.blogs || []);
+const publicOgboniArticles = uniquePublishedArticles(
+  ogboniResponse?.blogs || [],
+);
+const publicProducts = (productResponse?.data || []).filter(
+  (product) =>
+    /^[a-f\d]{24}$/i.test(product?._id || '') &&
+    product?.active !== false &&
+    typeof product?.productName === 'string' &&
+    product.productName.trim().length > 0 &&
+    Number.isFinite(Number(product?.price)) &&
+    Number(product.price) >= 0,
+);
+
+if (productResponse) {
+  const ignoredProducts = productResponse.data.length - publicProducts.length;
+
+  if (ignoredProducts > 0) {
+    console.warn(
+      `[SEO] ${ignoredProducts} product record(s) were excluded from metadata snapshots because they are inactive or lack valid public metadata fields.`,
+    );
+  }
+}
+
+for (const article of publicArticles) {
+  const pathname = `/blog/${article.slug}`;
+  const url = canonicalUrl(pathname);
+  const metadata = {
+    title: `${article.title} | Ajangbile Heritage`,
+    description: article.excerpt || article.title,
+    canonicalPath: pathname,
+    pageType: 'WebPage',
+    openGraphType: 'article',
+    image: article.coverImage || imageFallback,
+    imageAlt: article.title,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Blog', path: '/blog' },
+      { name: article.title, path: pathname },
+    ],
+    jsonLd: [
+      createBlogPostingSchema({
+        title: article.title,
+        description: article.excerpt || article.title,
+        url,
+        image: article.coverImage,
+        author: article.author,
+        datePublished: article.createdAt,
+        dateModified: article.updatedAt,
+      }),
+    ],
+  };
+
+  await writeRouteHtml(pathname, metadata);
+  dynamicPageCount += 1;
+}
+
+for (const article of publicOgboniArticles) {
+  const pathname = `/ogboni-blog/${article.slug}`;
+  const url = canonicalUrl(pathname);
+  const metadata = {
+    title: `${article.title} | Ogboni | Ajangbile Heritage`,
+    description: article.excerpt || article.title,
+    canonicalPath: pathname,
+    pageType: 'WebPage',
+    openGraphType: 'article',
+    image: article.coverImage || imageFallback,
+    imageAlt: article.title,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'COAFN', path: '/ogboni' },
+      { name: article.title, path: pathname },
+    ],
+    jsonLd: [
+      createBlogPostingSchema({
+        title: article.title,
+        description: article.excerpt || article.title,
+        url,
+        image: article.coverImage,
+        author: article.author,
+        datePublished: article.createdAt,
+        dateModified: article.updatedAt,
+      }),
+    ],
+  };
+
+  await writeRouteHtml(pathname, metadata);
+  dynamicPageCount += 1;
+}
+
+for (const product of publicProducts) {
+  const pathname = `/shop/${product._id.toLowerCase()}`;
+  const url = canonicalUrl(pathname);
+  const image = Array.isArray(product.images)
+    ? product.images.filter(
+        (candidate) =>
+          typeof candidate === 'string' && candidate.startsWith('https://'),
+      )
+    : [];
+  const metadata = {
+    title: `${product.productName} | Ajangbile Heritage`,
+    description: product.description || product.productName,
+    canonicalPath: pathname,
+    pageType: 'WebPage',
+    image: image[0] || imageFallback,
+    imageAlt: product.productName,
+    breadcrumbs: [
+      { name: 'Home', path: '/' },
+      { name: 'Shop', path: '/shop' },
+      { name: product.productName, path: pathname },
+    ],
+    jsonLd: [
+      {
+        '@type': 'Product',
+        '@id': `${url}#product`,
+        name: product.productName,
+        description: product.description || product.productName,
+        ...(image.length ? { image } : {}),
+        ...(product.category ? { category: product.category } : {}),
+        brand: { '@id': `${siteOrigin}/#organization` },
+        offers: {
+          '@type': 'Offer',
+          url,
+          price: Number(product.price).toFixed(2),
+          priceCurrency: 'USD',
+          availability: `https://schema.org/${
+            product.totalQuantity > 0 ? 'InStock' : 'OutOfStock'
+          }`,
+        },
+      },
+    ],
+  };
+
+  await writeRouteHtml(pathname, metadata);
+  dynamicPageCount += 1;
 }
 
 console.log(
@@ -326,8 +528,12 @@ console.log(
 );
 
 const verifyRouteHtml = async (routePath, requiredText) => {
-  const segments = normalizeCanonicalPath(routePath).split('/').filter(Boolean);
-  const destination = path.join(distDirectory, ...segments, 'index.html');
+  const normalizedPath = normalizeCanonicalPath(routePath);
+  const segments = normalizedPath.split('/').filter(Boolean);
+  const destination =
+    normalizedPath === '/ogboni'
+      ? path.join(distDirectory, 'seo-snapshots', 'ogboni.html')
+      : path.join(distDirectory, ...segments, 'index.html');
   const html = await readFile(destination, 'utf8');
 
   for (const expected of requiredText) {
@@ -344,10 +550,72 @@ await verifyRouteHtml('/', [
   'application/ld+json',
 ]);
 await verifyRouteHtml('/ogboni', [
-  '<title>COAFN | Confederation of Ogboni Aborigine Fraternity of Nigeria</title>',
+  '<title>Confederation of Ogboni Aborigine Fraternity of Nigeria | COAFN</title>',
   '<link rel="canonical" href="https://ajangbileheritage.com/ogboni" />',
   'Confederation of Ogboni Aborigine Fraternity of Nigeria',
+  'data-prerendered-path="/ogboni"',
+  'About COAFN and Ajangbile Heritage',
+  'Iledi Ajangbile members&#x27; portal',
+  'Ogboni Articles',
+  'Our Core Values',
+  'Wisdom',
+  'Integrity',
+  'Growth',
+  'Unity',
 ]);
+
+const prerenderedOgboniHtml = await readFile(
+  path.join(distDirectory, 'seo-snapshots', 'ogboni.html'),
+  'utf8',
+);
+const jsonLdMatch = prerenderedOgboniHtml.match(
+  /<script\b(?=[^>]*\bid="seo-json-ld")(?=[^>]*\btype="application\/ld\+json")[^>]*>([\s\S]*?)<\/script>/i,
+);
+assert.ok(
+  jsonLdMatch,
+  'COAFN page must include one identifiable JSON-LD script.',
+);
+const coafnGraph = JSON.parse(jsonLdMatch[1])['@graph'];
+const coafnId = 'https://ajangbileheritage.com/ogboni#organization';
+const ajangbileNode = coafnGraph.find(
+  (node) => node['@id'] === 'https://ajangbileheritage.com/#organization',
+);
+const coafnNode = coafnGraph.find((node) => node['@id'] === coafnId);
+const coafnPageNode = coafnGraph.find(
+  (node) => node['@id'] === 'https://ajangbileheritage.com/ogboni#webpage',
+);
+assert.equal(coafnGraph.filter((node) => node['@id'] === coafnId).length, 1);
+assert.equal(ajangbileNode?.department?.['@id'], coafnId);
+assert.equal(
+  coafnNode?.name,
+  'Confederation of Ogboni Aborigine Fraternity of Nigeria',
+);
+assert.equal(coafnNode?.alternateName, 'COAFN');
+assert.equal(coafnNode?.url, 'https://ajangbileheritage.com/ogboni');
+assert.equal(
+  coafnNode?.logo?.url,
+  'https://ajangbileheritage.com/images/coafn-logo.png',
+);
+assert.equal(coafnPageNode?.about?.['@id'], coafnId);
+assert.equal(coafnPageNode?.mainEntity?.['@id'], coafnId);
+assert.equal(
+  coafnPageNode?.publisher?.['@id'],
+  'https://ajangbileheritage.com/#organization',
+);
+assert.equal(
+  coafnPageNode?.relatedLink,
+  'https://ajangbileheritage.com/iledi-ajangbile',
+);
+assert.ok(
+  coafnGraph.some((node) => node['@type'] === 'BreadcrumbList'),
+  'COAFN JSON-LD must include a breadcrumb list.',
+);
+assert.ok(
+  !coafnGraph.some(
+    (node) => node.parentOrganization || node.memberOf || node.owns,
+  ),
+  'COAFN JSON-LD must not imply unverified ownership or parentage.',
+);
 await verifyRouteHtml('/signup', [
   '<link rel="canonical" href="https://ajangbileheritage.com/signup" />',
   'content="noindex, follow"',
@@ -365,8 +633,14 @@ for (const routePath of [
   );
 }
 
-const robotsTxt = await readFile(path.join(distDirectory, 'robots.txt'), 'utf8');
-assert.match(robotsTxt, /Sitemap:\s+https:\/\/ajangbileheritage\.com\/sitemap\.xml/i);
+const robotsTxt = await readFile(
+  path.join(distDirectory, 'robots.txt'),
+  'utf8',
+);
+assert.match(
+  robotsTxt,
+  /Sitemap:\s+https:\/\/ajangbileheritage\.com\/sitemap\.xml/i,
+);
 
 try {
   await access(path.join(distDirectory, 'sitemap.xml'));

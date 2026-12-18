@@ -31,10 +31,18 @@ const TranslationContext = createContext<TranslationContextType | undefined>(
 
 type TranslationProviderProps = {
   children: ReactNode;
+  deferStoredLanguage?: boolean;
 };
 
-export const TranslationProvider = ({ children }: TranslationProviderProps) => {
+export const TranslationProvider = ({
+  children,
+  deferStoredLanguage = false,
+}: TranslationProviderProps) => {
   const [language, setLanguageState] = useState<string>(() => {
+    if (deferStoredLanguage) {
+      return DEFAULT_LANGUAGE;
+    }
+
     try {
       const savedLanguage = localStorage.getItem("ajangbile-language");
 
@@ -47,6 +55,30 @@ export const TranslationProvider = ({ children }: TranslationProviderProps) => {
       return DEFAULT_LANGUAGE;
     }
   });
+  const [storedLanguageLoaded, setStoredLanguageLoaded] = useState(
+    !deferStoredLanguage,
+  );
+
+  useEffect(() => {
+    if (!deferStoredLanguage) {
+      return;
+    }
+
+    try {
+      const savedLanguage = localStorage.getItem("ajangbile-language");
+      const validLanguage = languages.some(
+        (item) => item.code === savedLanguage,
+      );
+
+      if (validLanguage && savedLanguage) {
+        setLanguageState(savedLanguage);
+      }
+    } catch {
+      // Keep the server-rendered default language when storage is unavailable.
+    } finally {
+      setStoredLanguageLoaded(true);
+    }
+  }, [deferStoredLanguage]);
 
   /*
    * Save the selected language and
@@ -54,6 +86,10 @@ export const TranslationProvider = ({ children }: TranslationProviderProps) => {
    * whenever the language changes.
    */
   useEffect(() => {
+    if (!storedLanguageLoaded) {
+      return;
+    }
+
     try {
       localStorage.setItem("ajangbile-language", language);
     } catch {
@@ -61,7 +97,7 @@ export const TranslationProvider = ({ children }: TranslationProviderProps) => {
     }
 
     changeAutoTranslationLanguage(language);
-  }, [language]);
+  }, [language, storedLanguageLoaded]);
 
   /*
    * Start the automatic translator.

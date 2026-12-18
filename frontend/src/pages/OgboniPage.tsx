@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Landmark, UserPlus, ArrowRight } from "lucide-react";
 
-import ogboniLogo from "../assets/Ogboni-logo.png";
 import eldersImage from "../assets/Ogboni-elders.jpg";
+
+const coafnLogo = "/images/coafn-logo.png";
 
 interface OgboniBlog {
   _id: string;
@@ -111,14 +112,14 @@ function OgboniPage() {
 
         <div className="flex flex-col md:flex-row items-center gap-8 mb-16">
           <img
-            src={ogboniLogo}
+            src={coafnLogo}
             alt="Confederation of Ogboni Aborigine Fraternity of Nigeria logo"
             className="w-40 h-40 object-contain"
           />
 
           <div>
             <h1 className="text-3xl md:text-6xl font-bold leading-tight text-yellow-400">
-              Confederation of Ogboni Aborigine Fraternity of Nigeria. (COAFN)
+              Confederation of Ogboni Aborigine Fraternity of Nigeria (COAFN)
             </h1>
 
             <p className="mt-6 text-xl italic text-yellow-200">
@@ -135,23 +136,31 @@ function OgboniPage() {
         <div className="grid md:grid-cols-2 gap-12 items-center mb-20">
           <div>
             <h2 className="text-4xl font-bold text-yellow-400 mb-6">
-              About Ogboni
+              About COAFN and Ajangbile Heritage
             </h2>
 
             <p className="text-lg leading-9 text-gray-200">
-              The Ogboni institution is one of the oldest and most revered
-              traditional institutions among the Yoruba people. It represents
-              wisdom, justice, leadership and spiritual guidance.
+              The Confederation of Ogboni Aborigine Fraternity of Nigeria
+              (COAFN) is part of Ajangbile Heritage's organizational structure
+              and activities. Ajangbile Heritage shares public information
+              about COAFN, the Ogboni Aborigine Fraternity in Nigeria, and
+              Yoruba Ogboni heritage.
               <br />
               <br />
-              For centuries, Ogboni has played a vital role in preserving Yoruba
-              customs, promoting peace, resolving disputes and safeguarding
-              sacred traditions for future generations.
+              The public values presented here include wisdom, integrity,
+              heritage, loyalty, growth and unity. This page introduces the
+              Confederation and its publicly shared connection to Ajangbile
+              Heritage.
               <br />
               <br />
-              The fraternity remains committed to truth, honour, community
-              development and the advancement of Yoruba heritage throughout
-              Nigeria and beyond.
+              Existing members can visit the{" "}
+              <Link
+                to="/iledi-ajangbile"
+                className="text-yellow-300 underline underline-offset-4 hover:text-yellow-200"
+              >
+                Iledi Ajangbile members' portal
+              </Link>
+              .
             </p>
           </div>
 
@@ -241,7 +250,7 @@ function OgboniPage() {
                   ) : (
                     <div className="w-full h-56 bg-purple-800 flex items-center justify-center">
                       <img
-                        src={ogboniLogo}
+                        src={coafnLogo}
                         alt="Ogboni"
                         className="w-28 h-28 object-contain opacity-60"
                       />
@@ -274,17 +283,15 @@ function OgboniPage() {
             </div>
           )}
 
-          {blogs.length > 6 && (
-            <div className="text-center mt-12">
-              <Link
-                to="/ogboni-blog"
-                className="inline-flex items-center gap-2 border-2 border-yellow-500 text-yellow-300 px-8 py-3 rounded-full font-bold hover:bg-yellow-500 hover:text-purple-950 transition"
-              >
-                View All Ogboni Articles
-                <ArrowRight size={18} />
-              </Link>
-            </div>
-          )}
+          <div className="text-center mt-12">
+            <Link
+              to="/ogboni-blog"
+              className="inline-flex items-center gap-2 border-2 border-yellow-500 text-yellow-300 px-8 py-3 rounded-full font-bold hover:bg-yellow-500 hover:text-purple-950 transition"
+            >
+              View All Ogboni Articles
+              <ArrowRight size={18} />
+            </Link>
+          </div>
         </section>
 
         {/* =====================================================

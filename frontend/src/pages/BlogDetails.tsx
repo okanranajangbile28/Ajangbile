@@ -24,32 +24,60 @@ const BlogDetails = () => {
   const { slug } = useParams();
 
   const [blog, setBlog] = useState<Blog | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<
+    "loading" | "loaded" | "not-found" | "unavailable"
+  >("loading");
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
+    let active = true;
+
     const loadBlog = async () => {
+      setLoadState("loading");
+      setBlog(null);
+
       try {
         const res = await fetch(
           `${import.meta.env.VITE_SERVER_URL}/api/blog-v2/${slug}`,
         );
 
+        if (res.status === 404) {
+          if (active) setLoadState("not-found");
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error("Article service is temporarily unavailable.");
+        }
+
         const data = await res.json();
 
-        setBlog(data.blog || null);
+        if (!data.blog || typeof data.blog.title !== "string") {
+          throw new Error("Article service returned an invalid response.");
+        }
+
+        if (active) {
+          setBlog(data.blog);
+          setLoadState("loaded");
+        }
 
       } catch (err) {
         console.error("Failed to load blog:", err);
-      } finally {
-        setLoading(false);
+        if (active) setLoadState("unavailable");
       }
     };
 
     if (slug) {
       loadBlog();
+    } else {
+      setLoadState("not-found");
     }
-  }, [slug]);
+    return () => {
+      active = false;
+    };
+  }, [slug, retryKey]);
 
-  if (loading) {
+  if (loadState === "loading") {
     return (
       <>
         <SeoHead
@@ -63,7 +91,7 @@ const BlogDetails = () => {
     );
   }
 
-  if (!blog) {
+  if (loadState === "not-found") {
     return (
       <>
         <SeoHead
@@ -82,6 +110,30 @@ const BlogDetails = () => {
           >
             ← Back to Blog
           </Link>
+        </div>
+      </>
+    );
+  }
+
+  if (loadState === "unavailable" || !blog) {
+    return (
+      <>
+        <SeoHead
+          title="Article | Ajangbile Heritage"
+          description="Read an article from Ajangbile Heritage."
+          canonicalPath={`/blog/${slug || ""}`}
+          pageType="Article"
+        />
+        <div className="max-w-5xl mx-auto py-20 px-6 text-center">
+          <h1 className="text-3xl font-bold mb-4">Article temporarily unavailable</h1>
+          <p className="mb-6">Please try again in a moment.</p>
+          <button
+            type="button"
+            onClick={() => setRetryKey((attempt) => attempt + 1)}
+            className="text-purple-700 font-semibold hover:underline"
+          >
+            Try again
+          </button>
         </div>
       </>
     );

@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 export const SITE_ORIGIN = 'https://ajangbileheritage.com';
 const SITE_NAME = 'Ajangbile Heritage';
 const DEFAULT_IMAGE = `${SITE_ORIGIN}/images/ajangbile-logo.png`;
+const COAFN_LOGO = `${SITE_ORIGIN}/images/coafn-logo.png`;
 
 type Breadcrumb = {
   name: string;
@@ -73,12 +74,12 @@ const publicPages: Record<string, StaticSeoMetadata> = {
     ],
   },
   '/ogboni': {
-    title: 'COAFN | Confederation of Ogboni Aborigine Fraternity of Nigeria',
+    title: 'Confederation of Ogboni Aborigine Fraternity of Nigeria | COAFN',
     description:
-      'Learn about the Confederation of Ogboni Aborigine Fraternity of Nigeria (COAFN), publicly shared values and Yoruba heritage.',
+      'Learn about the Confederation of Ogboni Aborigine Fraternity of Nigeria (COAFN), its connection to Ajangbile Heritage and Yoruba Ogboni heritage.',
     pageType: 'AboutPage',
-    image: `${SITE_ORIGIN}/images/crest.png`,
-    imageAlt: 'Iledi Ajangbile crest',
+    image: COAFN_LOGO,
+    imageAlt: 'Confederation of Ogboni Aborigine Fraternity of Nigeria logo',
     breadcrumbs: [
       { name: 'Home', path: '/' },
       { name: 'COAFN', path: '/ogboni' },
@@ -414,6 +415,8 @@ export const createBlogPostingSchema = (input: {
 };
 
 export const getJsonLd = (metadata: SeoMetadata, canonicalUrl: string) => {
+  const coafnId = `${SITE_ORIGIN}/ogboni#organization`;
+  const isCoafnPage = canonicalUrl === `${SITE_ORIGIN}/ogboni`;
   const pageNode: Record<string, unknown> = {
     '@type': metadata.pageType || 'WebPage',
     '@id': `${canonicalUrl}#webpage`,
@@ -422,8 +425,16 @@ export const getJsonLd = (metadata: SeoMetadata, canonicalUrl: string) => {
     description: metadata.description,
     inLanguage: 'en',
     isPartOf: { '@id': `${SITE_ORIGIN}/#website` },
-    about: { '@id': `${SITE_ORIGIN}/#organization` },
+    about: isCoafnPage
+      ? { '@id': coafnId }
+      : { '@id': `${SITE_ORIGIN}/#organization` },
+    publisher: { '@id': `${SITE_ORIGIN}/#organization` },
   };
+
+  if (isCoafnPage) {
+    pageNode.mainEntity = { '@id': coafnId };
+    pageNode.relatedLink = `${SITE_ORIGIN}/iledi-ajangbile`;
+  }
 
   const breadcrumbs = metadata.breadcrumbs?.length
     ? [
@@ -446,6 +457,7 @@ export const getJsonLd = (metadata: SeoMetadata, canonicalUrl: string) => {
     name: SITE_NAME,
     alternateName: 'Okanran Ajangbile',
     url: `${SITE_ORIGIN}/`,
+    department: { '@id': coafnId },
     logo: {
       '@type': 'ImageObject',
       url: DEFAULT_IMAGE,
@@ -459,6 +471,18 @@ export const getJsonLd = (metadata: SeoMetadata, canonicalUrl: string) => {
       addressCountry: 'NG',
     },
   };
+  const coafn = {
+    '@type': 'Organization',
+    '@id': coafnId,
+    name: 'Confederation of Ogboni Aborigine Fraternity of Nigeria',
+    alternateName: 'COAFN',
+    url: `${SITE_ORIGIN}/ogboni`,
+    logo: {
+      '@type': 'ImageObject',
+      url: COAFN_LOGO,
+    },
+    subjectOf: { '@id': `${SITE_ORIGIN}/ogboni#webpage` },
+  };
   const website = {
     '@type': 'WebSite',
     '@id': `${SITE_ORIGIN}/#website`,
@@ -470,7 +494,14 @@ export const getJsonLd = (metadata: SeoMetadata, canonicalUrl: string) => {
 
   return {
     '@context': 'https://schema.org',
-    '@graph': [organization, website, pageNode, ...breadcrumbs, ...extraSchemas],
+    '@graph': [
+      organization,
+      coafn,
+      website,
+      pageNode,
+      ...breadcrumbs,
+      ...extraSchemas,
+    ],
   };
 };
 

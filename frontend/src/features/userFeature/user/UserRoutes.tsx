@@ -2,7 +2,9 @@ import { Outlet } from "react-router-dom";
 import { useEffect } from "react";
 import { useAppDispatch, useAppSelector } from "../../../App/hooks";
 import { setAdminRoute } from "../../adminFeature/adminSlice";
-import { Footer, Navbar, Sidebar } from "../../../components/global_components";
+import Footer from "../../../components/global_components/layout/Footer";
+import Navbar from "../../../components/global_components/layout/Navbar";
+import Sidebar from "../../../components/global_components/layout/Sidebar";
 import { fetchBlogs } from "../../blogFeature/blogSlice";
 import { fetchProducts } from "../../productFeature/productSlice";
 import {

@@ -21,7 +21,7 @@ const SingleProductPage = () => {
 
   const [selectedImage, setSelectedImage] = useState(0);
 
-  const { single_product, single_product_loading } = useAppSelector(
+  const { single_product, single_product_loading, single_product_error } = useAppSelector(
     (state) => state.product,
   );
 
@@ -41,6 +41,10 @@ const SingleProductPage = () => {
     single_product._id.toLowerCase() === id.toLowerCase() &&
     Boolean(single_product.productName);
   const canonicalPath = `/shop/${id || ""}`;
+  const productNotFound =
+    single_product_error === "Product not found." ||
+    single_product_error === "Invalid product ID." ||
+    (matchesProductRoute && single_product.active === false);
   const productImages = Array.isArray(single_product.images)
     ? single_product.images.filter((image) => image.startsWith("https://"))
     : [];
@@ -65,7 +69,7 @@ const SingleProductPage = () => {
       }
     : undefined;
 
-  if (single_product_loading) {
+  if (single_product_loading || (!matchesProductRoute && !single_product_error)) {
     return (
       <>
         <SeoHead
@@ -75,6 +79,56 @@ const SingleProductPage = () => {
           pageType="WebPage"
         />
         <Loading />
+      </>
+    );
+  }
+
+  if (single_product_error || productNotFound) {
+    const temporarilyUnavailable = !productNotFound;
+
+    return (
+      <>
+        <SeoHead
+          title={
+            temporarilyUnavailable
+              ? "Product | Ajangbile Heritage"
+              : "Product Not Found | Ajangbile Heritage"
+          }
+          description={
+            temporarilyUnavailable
+              ? "View a product from Ajangbile Heritage."
+              : "This product could not be found."
+          }
+          canonicalPath={canonicalPath}
+          robots={productNotFound ? "noindex, follow" : "index, follow"}
+          pageType="WebPage"
+        />
+        <div className="max-w-4xl mx-auto px-6 py-24 text-center">
+          <h1 className="text-3xl font-bold text-purple-950 mb-4">
+            {temporarilyUnavailable
+              ? "Product temporarily unavailable"
+              : "Product not found"}
+          </h1>
+          <p className="text-gray-600 mb-8">
+            {temporarilyUnavailable
+              ? "Please try again in a moment."
+              : "This product may have been removed or is no longer available."}
+          </p>
+          {temporarilyUnavailable && (
+            <button
+              type="button"
+              onClick={() => id && dispatch(fetchSingleProduct(id))}
+              className="text-purple-800 font-semibold hover:underline"
+            >
+              Try again
+            </button>
+          )}
+          <div className="mt-8">
+            <Link to="/shop" className="text-purple-800 font-semibold hover:underline">
+              Back to shop
+            </Link>
+          </div>
+        </div>
       </>
     );
   }
