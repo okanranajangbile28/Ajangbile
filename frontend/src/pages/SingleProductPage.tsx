@@ -72,7 +72,7 @@ const SingleProductPage = () => {
           title="Product | Ajangbile Heritage"
           description="View a product from Ajangbile Heritage."
           canonicalPath={canonicalPath}
-          pageType="Product"
+          pageType="WebPage"
         />
         <Loading />
       </>
@@ -94,7 +94,7 @@ const SingleProductPage = () => {
         }
         canonicalPath={canonicalPath}
         robots={matchesProductRoute ? "index, follow" : "noindex, follow"}
-        pageType="Product"
+        pageType="WebPage"
         openGraphType="website"
         image={productImages[0]}
         imageAlt={single_product.productName || "Ajangbile Heritage product"}

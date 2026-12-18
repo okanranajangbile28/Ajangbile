@@ -282,7 +282,7 @@ try {
       title: `${product.productName} | Ajangbile Heritage`,
       description: product.description || product.productName,
       canonicalPath: pathname,
-      pageType: 'Product',
+      pageType: 'WebPage',
       image: image[0] || imageFallback,
       imageAlt: product.productName,
       breadcrumbs: [

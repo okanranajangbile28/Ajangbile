@@ -323,7 +323,7 @@ export const getRouteMetadata = (pathname: string): StaticSeoMetadata => {
     return {
       title: 'Product | Ajangbile Heritage',
       description: 'View a product from Ajangbile Heritage.',
-      pageType: 'Product',
+      pageType: 'WebPage',
     };
   }
 
