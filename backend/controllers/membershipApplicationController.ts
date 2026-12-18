@@ -17,22 +17,30 @@ cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET,
+  secure: true,
 });
 
 // =======================
 // CLOUDINARY UPLOAD HELPER
 // =======================
 
+interface UploadedPrivateImage {
+  publicId: string;
+  secureUrl: string;
+}
+
 const uploadToCloudinary = (
   file: Express.Multer.File,
   folder: string,
-): Promise<string> => {
+): Promise<UploadedPrivateImage> => {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
         folder,
         resource_type: 'image',
+        type: 'authenticated',
         format: 'webp',
+        overwrite: false,
         transformation: [
           {
             width: 1500,
@@ -40,20 +48,17 @@ const uploadToCloudinary = (
             crop: 'limit',
           },
         ],
-        public_id: `OA-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`,
+        public_id: `private-${folder.replace(/[^A-Za-z0-9]+/g, '-')}-${Date.now()}-${crypto
+          .randomBytes(8)
+          .toString('hex')}`,
       },
       (error, result) => {
-        if (error) {
-          reject(error);
+        if (error || !result?.public_id || !result.secure_url) {
+          reject(new AppError('Confidential image upload failed.', 502));
           return;
         }
 
-        if (!result) {
-          reject(new Error('Cloudinary upload failed.'));
-          return;
-        }
-
-        resolve(result.secure_url);
+        resolve({ publicId: result.public_id, secureUrl: result.secure_url });
       },
     );
 
@@ -83,6 +88,9 @@ export const createApplication = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
+  const uploadedPublicIds: string[] = [];
+  let applicationSaved = false;
+
   try {
     const files = req.files as {
       passportPhoto?: Express.Multer.File[];
@@ -93,17 +101,21 @@ export const createApplication = async (
     let signature = '';
 
     if (files?.passportPhoto?.[0]) {
-      photo = await uploadToCloudinary(
+      const uploadedPhoto = await uploadToCloudinary(
         files.passportPhoto[0],
         'membership/passports',
       );
+      photo = uploadedPhoto.publicId;
+      uploadedPublicIds.push(uploadedPhoto.publicId);
     }
 
     if (files?.signature?.[0]) {
-      signature = await uploadToCloudinary(
+      const uploadedSignature = await uploadToCloudinary(
         files.signature[0],
         'membership/signatures',
       );
+      signature = uploadedSignature.publicId;
+      uploadedPublicIds.push(uploadedSignature.publicId);
     }
 
     if (!photo) {
@@ -151,14 +163,27 @@ export const createApplication = async (
       applicationFeeDate: undefined,
     });
 
+    applicationSaved = true;
+
     res.status(201).json({
       success: true,
       message:
         'Application created. Payment is required to complete submission.',
       applicationId: application._id,
-      application,
     });
   } catch (error: any) {
+    if (!applicationSaved) {
+      await Promise.allSettled(
+        uploadedPublicIds.map((publicId) =>
+          cloudinary.uploader.destroy(publicId, {
+            resource_type: 'image',
+            type: 'authenticated',
+            invalidate: true,
+          }),
+        ),
+      );
+    }
+
     console.error('❌ Create membership application error:', error);
 
     res.status(500).json({
@@ -266,9 +291,9 @@ export const submitApplicationFeeBankTransfer = async (
 
     application.applicationFeeBankTransferDate = new Date();
 
-    application.applicationFeeBankTransferReceipt = receipt;
+    application.applicationFeeBankTransferReceipt = receipt.publicId;
 
-    application.applicationFeeBankTransferReceiptPublicId = '';
+    application.applicationFeeBankTransferReceiptPublicId = receipt.publicId;
 
     application.applicationFeeStatus = 'Pending';
 
@@ -286,7 +311,6 @@ export const submitApplicationFeeBankTransfer = async (
       success: true,
       message:
         'Bank transfer receipt submitted successfully. Your payment is awaiting verification.',
-      application,
       redirectUrl: '/bank-transfer-success',
     });
   } catch (error: any) {

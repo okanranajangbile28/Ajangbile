@@ -25,6 +25,10 @@ import {
 } from '../middleware/ogboniAuth';
 
 import { protect, restrictTo } from '../controllers/authControllers';
+import {
+  secureAdminMediaResponse,
+  secureApprovedMemberMediaResponse,
+} from '../utils/privateCloudinaryMedia';
 
 const router = express.Router();
 
@@ -92,7 +96,7 @@ router.post(
   '/signup',
   signupLimiter,
   uploadPhoto(),
-  cloudUpload('ogboni-members'),
+  cloudUpload('ogboni-members', { deliveryType: 'authenticated' }),
   registerMember,
 );
 
@@ -104,19 +108,30 @@ router.patch('/reset-password/:token', resetPasswordLimiter, resetPassword);
 
 // ================= APPROVED MEMBER ROUTES =================
 
-router.get('/session', protectOgboniMember, getOgboniMemberSession);
+router.get(
+  '/session',
+  protectOgboniMember,
+  secureApprovedMemberMediaResponse,
+  getOgboniMemberSession,
+);
 
 router.get('/learning', protectOgboniMember, getOgboniLearningContent);
 
-router.get('/directory', protectOgboniMember, getMemberDirectory);
+router.get(
+  '/directory',
+  protectOgboniMember,
+  secureApprovedMemberMediaResponse,
+  getMemberDirectory,
+);
 
 router.patch(
   '/update-profile/:id',
   profileUpdateLimiter,
   protectOgboniMember,
   restrictToOwnProfile,
+  secureApprovedMemberMediaResponse,
   uploadPhoto(),
-  cloudUpload('ogboni-members'),
+  cloudUpload('ogboni-members', { deliveryType: 'authenticated' }),
   updateMemberProfile,
 );
 
@@ -124,6 +139,7 @@ router.patch(
 
 router.use(protect);
 router.use(restrictTo('admin'));
+router.use(secureAdminMediaResponse);
 
 router.get('/members', getAllMembers);
 

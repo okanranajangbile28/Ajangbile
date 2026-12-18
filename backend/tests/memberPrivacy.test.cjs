@@ -255,6 +255,17 @@ test('unauthenticated requests cannot read private member resources or admin rec
     assert.equal(response.status, 401, `${path} should reject no token`);
   }
 
+  const approvedMemberToken = tokenFor();
+  const applicantRecords = await get(
+    '/api/membership-applications',
+    approvedMemberToken,
+  );
+  assert.equal(
+    applicantRecords.status,
+    401,
+    'Ogboni member credentials must not authorize applicant document records',
+  );
+
   for (const [method, path] of [
     ['PATCH', '/api/ogboni/approve/64b000000000000000000041'],
     ['PATCH', '/api/membership-applications/approve/64b000000000000000000041'],

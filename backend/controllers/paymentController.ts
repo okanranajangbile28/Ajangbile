@@ -5,6 +5,10 @@ import Pricing from '../models/pricingModel';
 import { sendInitiationPaymentReceiptEmail } from '../utils/sendEmail';
 import { receiveStripeWebhook } from '../services/stripeWebhookIngress';
 import { validatePaidCheckoutSession } from '../services/stripeCheckoutValidation';
+import {
+  createPrivateUploadToken,
+  verifyPrivateUploadToken,
+} from '../utils/privateCloudinaryMedia';
 
 const stripe = process.env.STRIPE_SECRET_KEY
   ? new Stripe(process.env.STRIPE_SECRET_KEY)
@@ -469,10 +473,16 @@ export const submitInitiationBankTransfer = async (
   res: Response,
 ): Promise<void> => {
   try {
-    const { applicationId, packageName, receiptUrl, transferReference } =
-      req.body;
+    const {
+      applicationId,
+      packageName,
+      receiptToken,
+      receiptUrl,
+      transferReference,
+    } = req.body;
+    const submittedReceiptToken = receiptToken || receiptUrl;
 
-    if (!applicationId || !packageName || !receiptUrl) {
+    if (!applicationId || !packageName || !submittedReceiptToken) {
       res.status(400).json({
         success: false,
         message: 'Application ID, package and payment receipt are required.',
@@ -487,6 +497,11 @@ export const submitInitiationBankTransfer = async (
       });
       return;
     }
+
+    const receiptPublicId = verifyPrivateUploadToken(
+      submittedReceiptToken,
+      'initiation-transfer-receipt',
+    );
 
     const application = await MembershipApplication.findById(applicationId);
 
@@ -537,7 +552,9 @@ export const submitInitiationBankTransfer = async (
 
     application.bankTransferReference = transferReference || '';
 
-    application.bankTransferReceipt = receiptUrl;
+    application.bankTransferReceipt = receiptPublicId;
+
+    application.bankTransferReceiptPublicId = receiptPublicId;
 
     application.bankTransferDate = new Date();
 
@@ -1000,10 +1017,19 @@ export const uploadInitiationBankTransferReceipt = async (
       return;
     }
 
+    const receiptToken = createPrivateUploadToken(
+      images[0],
+      'initiation-transfer-receipt',
+    );
+
+    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       success: true,
       message: 'Payment receipt uploaded successfully.',
-      receiptUrl: images[0],
+      receiptToken,
+      // Kept temporarily for deployed frontends that still read this field.
+      // The value is an expiring submission token, never a media URL.
+      receiptUrl: receiptToken,
     });
   } catch (error: any) {
     console.error('❌ Receipt upload error:');

@@ -916,7 +916,7 @@ test('records consultation bank transfers as pending and retains receipt details
     {
       body: {
         type: 'Ikin',
-        images: ['https://receipt.example.invalid/receipt.jpg'],
+        images: ['private-consultation-receipts-0123456789abcdef'],
       },
     },
     response,
@@ -928,7 +928,15 @@ test('records consultation bank transfers as pending and retains receipt details
   assert.equal(response.payload.paymentStatus, 'pending');
   assert.equal(response.payload.bankTransferStatus, 'pending');
   assert.equal(createdRecord.amount, 15);
-  assert.equal(createdRecord.bankTransferReceipt, 'https://receipt.example.invalid/receipt.jpg');
+  assert.equal(
+    createdRecord.bankTransferReceipt,
+    'private-consultation-receipts-0123456789abcdef',
+  );
+  assert.equal(
+    createdRecord.bankTransferReceiptPublicId,
+    'private-consultation-receipts-0123456789abcdef',
+  );
+  assert.equal(response.payload.bankTransferReceipt, undefined);
 });
 
 test('Admin consultation list includes bank transfers but only paid Stripe records', async (t) => {

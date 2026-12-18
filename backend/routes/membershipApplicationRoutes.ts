@@ -25,6 +25,7 @@ import {
 import { multiplePhotos } from '../controllers/imageHandler';
 
 import { protect, restrictTo } from '../controllers/authControllers';
+import { secureAdminMediaResponse } from '../utils/privateCloudinaryMedia';
 
 const router = express.Router();
 
@@ -93,6 +94,7 @@ router.post(
 // 2. Admin or Developer role
 
 router.use(protect, restrictTo('admin', 'developer'));
+router.use(secureAdminMediaResponse);
 
 // ==========================================
 // ADMIN

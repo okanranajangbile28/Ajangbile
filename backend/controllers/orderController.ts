@@ -18,6 +18,10 @@ import {
 
 import { CartItem, PeriodKey } from '../types';
 import APIFeatures from '../utils/apiFeatures';
+import {
+  createPrivateUploadToken,
+  verifyPrivateUploadToken,
+} from '../utils/privateCloudinaryMedia';
 
 const verifiedPaymentFilter = {
   $or: [
@@ -428,9 +432,9 @@ export const deleteOrder = deleteOne(Order);
 
 export const uploadBankTransferReceipt = catchAsync(
   async (req: Request, res: Response) => {
-    const receiptUrl = req.body.images?.[0];
+    const publicId = req.body.images?.[0];
 
-    if (!receiptUrl) {
+    if (!publicId) {
       res.status(400).json({
         status: 'fail',
         message: 'Payment receipt upload failed.',
@@ -439,16 +443,19 @@ export const uploadBankTransferReceipt = catchAsync(
       return;
     }
 
+    const receiptToken = createPrivateUploadToken(
+      publicId,
+      'order-transfer-receipt',
+    );
+
+    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       status: 'success',
       success: true,
       message: 'Payment receipt uploaded successfully.',
-      receiptUrl,
-      url: receiptUrl,
-      data: {
-        receiptUrl,
-        url: receiptUrl,
-      },
+      receiptToken,
+      // Compatibility with frontends that read the legacy property name.
+      receiptUrl: receiptToken,
     });
   },
 );
@@ -581,7 +588,13 @@ export const submitBankTransferReceipt = catchAsync(
 
 export const createBankTransferOrder = catchAsync(
   async (req: Request, res: Response) => {
-    const { cart, shippingInfo, bankTransferReceipt, bankTransferReference } =
+    const {
+      cart,
+      shippingInfo,
+      bankTransferReceipt,
+      receiptToken,
+      bankTransferReference,
+    } =
       req.body as {
         cart: CartItem[];
 
@@ -602,8 +615,11 @@ export const createBankTransferOrder = catchAsync(
         };
 
         bankTransferReceipt?: string;
+        receiptToken?: string;
         bankTransferReference?: string;
       };
+
+    const submittedReceiptToken = receiptToken || bankTransferReceipt;
 
     // ==================================================
     // VALIDATE CART
@@ -662,7 +678,7 @@ export const createBankTransferOrder = catchAsync(
     // VALIDATE RECEIPT
     // ==================================================
 
-    if (!bankTransferReceipt) {
+    if (!submittedReceiptToken) {
       res.status(400).json({
         status: 'fail',
         message: 'Please upload your bank transfer receipt.',
@@ -670,6 +686,11 @@ export const createBankTransferOrder = catchAsync(
 
       return;
     }
+
+    const receiptPublicId = verifyPrivateUploadToken(
+      submittedReceiptToken,
+      'order-transfer-receipt',
+    );
 
     // ==================================================
     // BUILD ORDER ITEMS
@@ -853,7 +874,7 @@ export const createBankTransferOrder = catchAsync(
       // BANK TRANSFER INFORMATION
       // ------------------------------------------------
 
-      bankTransferReceipt,
+      bankTransferReceipt: receiptPublicId,
 
       bankTransferReference:
         customerTransferReference || generatedBankReference,

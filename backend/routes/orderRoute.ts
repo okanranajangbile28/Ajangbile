@@ -11,6 +11,7 @@ import {
   aggregateOrders,
   bestSellers,
   createBankTransferOrder,
+  uploadBankTransferReceipt,
   submitBankTransferReceipt,
   verifyBankTransferOrder,
 } from '../controllers/orderController';
@@ -27,6 +28,7 @@ import {
 import { captureOrder, createOrder } from '../controllers/paypalCheckout';
 
 import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
+import { secureAdminMediaResponse } from '../utils/privateCloudinaryMedia';
 
 import {
   getCheckoutSession,
@@ -113,33 +115,8 @@ router.post(
   '/bank-transfer/receipt',
   receiptUploadLimiter,
   uploadPhoto(),
-  cloudUpload('bank-transfer-receipts'),
-
-  (req, res) => {
-    const receiptUrl = req.body.images?.[0];
-
-    if (!receiptUrl) {
-      res.status(400).json({
-        status: 'fail',
-        message: 'Payment receipt upload failed.',
-      });
-
-      return;
-    }
-
-    res.status(200).json({
-      status: 'success',
-      success: true,
-      message: 'Payment receipt uploaded successfully.',
-      receiptUrl,
-      url: receiptUrl,
-
-      data: {
-        receiptUrl,
-        url: receiptUrl,
-      },
-    });
-  },
+  cloudUpload('bank-transfer-receipts', { deliveryType: 'authenticated' }),
+  uploadBankTransferReceipt,
 );
 
 // ======================================================
@@ -179,6 +156,7 @@ router.get('/myOrders', (_req, res) => {
 // ======================================================
 
 router.use(restrictTo('admin', 'developer'));
+router.use(secureAdminMediaResponse);
 
 // ======================================================
 // BANK TRANSFER VERIFICATION

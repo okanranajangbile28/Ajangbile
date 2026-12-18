@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
+import { trustedCloudinaryMediaUrl } from "../../utils/cloudinaryMedia";
 
 interface Application {
   _id: string;
@@ -148,29 +149,7 @@ const formatAgreement = (value: unknown): string => {
   return "Not Available";
 };
 
-const safeImageUrl = (value: unknown): string | undefined => {
-  if (typeof value !== "string" || !value || value.length > 2048) {
-    return undefined;
-  }
-
-  try {
-    const url = new URL(value);
-
-    if (
-      url.protocol !== "https:" ||
-      url.hostname !== "res.cloudinary.com" ||
-      url.username ||
-      url.password ||
-      url.port
-    ) {
-      return undefined;
-    }
-
-    return url.href;
-  } catch {
-    return undefined;
-  }
-};
+const safeImageUrl = trustedCloudinaryMediaUrl;
 
 const getPaymentMethod = (value: unknown): string => {
   switch (normalize(value)) {

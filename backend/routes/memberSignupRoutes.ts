@@ -31,7 +31,7 @@ router.post(
   '/signup',
   memberSignupLimiter,
   uploadPhoto(),
-  cloudUpload('member-signups'),
+  cloudUpload('member-signups', { deliveryType: 'authenticated' }),
   signupRequest,
 );
 

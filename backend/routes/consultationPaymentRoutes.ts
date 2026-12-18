@@ -46,7 +46,7 @@ router.post(
       maxCount: 1,
     },
   ]),
-  cloudUpload('consultation-receipts'),
+  cloudUpload('consultation-receipts', { deliveryType: 'authenticated' }),
   bankTransferConsultation,
 );
 

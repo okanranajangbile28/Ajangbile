@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
+import { trustedCloudinaryMediaUrl } from "../../utils/cloudinaryMedia";
 import {
   CheckCircle,
   XCircle,
@@ -97,29 +98,8 @@ const getErrorMessage = (err: unknown, fallback: string) => {
   return fallback;
 };
 
-const getSafeReceiptUrl = (value?: string) => {
-  if (!value || value.length > 2048) {
-    return "";
-  }
-
-  try {
-    const url = new URL(value);
-
-    if (
-      url.protocol !== "https:" ||
-      url.hostname !== "res.cloudinary.com" ||
-      url.username ||
-      url.password ||
-      url.port
-    ) {
-      return "";
-    }
-
-    return url.href;
-  } catch {
-    return "";
-  }
-};
+const getSafeReceiptUrl = (value?: string) =>
+  trustedCloudinaryMediaUrl(value) || "";
 
 const formatDate = (value?: string) => {
   if (!value) return "—";

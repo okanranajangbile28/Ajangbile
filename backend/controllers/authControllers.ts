@@ -9,6 +9,7 @@ import catchAsync from '../utils/catchAsync';
 import AppError from '../utils/appError';
 import { sendMail } from '../utils/email';
 import { IUser } from '../types';
+import { resolvePrivateMediaReference } from '../utils/privateCloudinaryMedia';
 
 // ======================================================
 // JWT CONFIGURATION
@@ -106,6 +107,16 @@ const createSendToken = (
     expires: new Date(Date.now() + cookieDays * 24 * 60 * 60 * 1000),
   });
 
+  const userResponse = user.toJSON();
+
+  if (typeof userResponse.photo === 'string' && userResponse.photo) {
+    try {
+      userResponse.photo = resolvePrivateMediaReference(userResponse.photo);
+    } catch {
+      userResponse.photo = '';
+    }
+  }
+
   res.set('Cache-Control', 'no-store');
 
   res.status(statusCode).json({
@@ -114,7 +125,7 @@ const createSendToken = (
     token,
 
     data: {
-      user,
+      user: userResponse,
     },
   });
 };

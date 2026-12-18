@@ -302,18 +302,45 @@ interface UploadedImage {
   secureUrl: string;
 }
 
+export type CloudinaryDeliveryType = 'upload' | 'authenticated';
+
+export interface CloudUploadOptions {
+  deliveryType?: CloudinaryDeliveryType;
+}
+
+const confidentialFolders = new Set([
+  'bank-transfer-receipts',
+  'consultation-receipts',
+  'member-signups',
+  'membership/application-fee-receipts',
+  'membership/payment-receipts',
+  'membership/passports',
+  'membership/signatures',
+  'ogboni-members',
+]);
+
 const uploadImage = (
   file: Express.Multer.File,
   folder: string,
+  deliveryType: CloudinaryDeliveryType,
 ): Promise<UploadedImage> =>
   new Promise((resolve, reject) => {
-    const publicId = `upload-${crypto.randomBytes(16).toString('hex')}`;
+    const publicId =
+      deliveryType === 'authenticated'
+        ? `private-${folder.replace(/[^A-Za-z0-9]+/g, '-')}-${crypto
+            .randomBytes(16)
+            .toString('hex')}`
+        : `upload-${crypto.randomBytes(16).toString('hex')}`;
 
     const stream = cloudinary.uploader.upload_stream(
       {
         folder,
 
         resource_type: 'image',
+
+        type: deliveryType,
+
+        ...(deliveryType === 'authenticated' ? { format: 'webp' } : {}),
 
         public_id: publicId,
 
@@ -347,8 +374,17 @@ const uploadImage = (
 // CLOUDINARY UPLOAD MIDDLEWARE
 // ======================================================
 
-export const cloudUpload = (folder: string) =>
+export const cloudUpload = (
+  folder: string,
+  options: CloudUploadOptions = {},
+) =>
   catchAsync(async (req, _res, next) => {
+    const deliveryType = options.deliveryType ?? 'upload';
+
+    if (confidentialFolders.has(folder) && deliveryType !== 'authenticated') {
+      return next(new AppError('Confidential uploads must be protected.', 500));
+    }
+
     req.body = req.body || {};
     req.body.images = [];
 
@@ -367,16 +403,18 @@ export const cloudUpload = (folder: string) =>
       for (const file of files) {
         await validateImage(file);
 
-        const result = await uploadImage(file, folder);
+        const result = await uploadImage(file, folder, deliveryType);
 
         uploadedImages.push(result);
       }
 
-      const urls = uploadedImages.map((image) => image.secureUrl);
+      const references = uploadedImages.map((image) =>
+        deliveryType === 'authenticated' ? image.publicId : image.secureUrl,
+      );
 
-      trustedImageUrls.set(req, urls);
+      trustedImageUrls.set(req, references);
 
-      req.body.images = [...urls];
+      req.body.images = [...references];
 
       next();
     } catch {
@@ -385,6 +423,7 @@ export const cloudUpload = (folder: string) =>
         try {
           await cloudinary.uploader.destroy(image.publicId, {
             resource_type: 'image',
+            type: deliveryType,
             invalidate: true,
           });
         } catch {

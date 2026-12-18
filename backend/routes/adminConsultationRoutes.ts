@@ -8,6 +8,7 @@ import {
 } from '../controllers/adminConsultationController';
 
 import { protect, restrictTo } from '../controllers/authControllers';
+import { secureAdminMediaResponse } from '../utils/privateCloudinaryMedia';
 
 const router = express.Router();
 
@@ -24,6 +25,7 @@ const router = express.Router();
 router.use(protect);
 
 router.use(restrictTo('admin', 'developer'));
+router.use(secureAdminMediaResponse);
 
 // ======================================================
 // GET ALL CONSULTATIONS

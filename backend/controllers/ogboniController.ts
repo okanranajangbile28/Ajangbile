@@ -9,6 +9,7 @@ import OgboniMember from '../models/OgboniMember';
 import { ogboniLearningContent } from '../data/ogboniLearningContent';
 
 import { sendApprovalEmail, sendPasswordResetEmail } from '../utils/sendEmail';
+import { resolvePrivateMediaReference } from '../utils/privateCloudinaryMedia';
 
 // ================= SECURITY HELPERS =================
 
@@ -216,6 +217,15 @@ export const loginMember = async (
 
     const token = signOgboniToken(user.id);
 
+    let photo = '';
+
+    try {
+      photo = resolvePrivateMediaReference(user.photo);
+    } catch {
+      // Keep login available when protected image delivery is temporarily
+      // unavailable. The member can retry the profile request after login.
+    }
+
     res.set('Cache-Control', 'no-store');
 
     res.status(200).json({
@@ -227,7 +237,7 @@ export const loginMember = async (
         username: user.username,
         email: user.email,
         fullName: user.fullName,
-        photo: user.photo,
+        photo,
         phoneNumber: user.phoneNumber,
         gender: user.gender,
         dateOfBirth: user.dateOfBirth,

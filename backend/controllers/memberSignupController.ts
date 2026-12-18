@@ -178,7 +178,8 @@ export const signupRequest = async (
       success: true,
       message:
         'Your registration request has been submitted successfully and is awaiting administrator approval.',
-      request: request.toJSON(),
+      requestId: request._id,
+      status: request.status,
     });
   } catch (error) {
     if (isDuplicateError(error)) {

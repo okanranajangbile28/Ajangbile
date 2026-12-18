@@ -41,7 +41,7 @@ router.get('/initiation-bank-transfer', getInitiationBankTransferDetails);
 router.post(
   '/initiation-bank-transfer/receipt',
   uploadPhoto(),
-  cloudUpload('membership/payment-receipts'),
+  cloudUpload('membership/payment-receipts', { deliveryType: 'authenticated' }),
   uploadInitiationBankTransferReceipt,
 );
 

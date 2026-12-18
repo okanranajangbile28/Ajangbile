@@ -513,6 +513,8 @@ export const bankTransferConsultation = async (
       bankTransferStatus: 'pending',
 
       bankTransferReceipt: receipt,
+
+      bankTransferReceiptPublicId: receipt,
     });
 
     console.log(
@@ -521,8 +523,6 @@ export const bankTransferConsultation = async (
     );
 
     console.log(`💰 Consultation amount: $${amount.toFixed(2)}`);
-
-    console.log('🧾 Consultation receipt:', receipt);
 
     // ==================================================
     // WHATSAPP MESSAGE
@@ -560,8 +560,6 @@ export const bankTransferConsultation = async (
       paymentStatus: 'pending',
 
       bankTransferStatus: 'pending',
-
-      bankTransferReceipt: receipt,
 
       bankDetails: {
         bankName: 'Zenith Bank',

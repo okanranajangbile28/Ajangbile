@@ -33,6 +33,7 @@ import {
 } from '../controllers/memberSignupController';
 
 import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
+import { secureAuthenticatedUserMediaResponse } from '../utils/privateCloudinaryMedia';
 
 const router = express.Router();
 
@@ -181,6 +182,7 @@ router.patch('/resetPassword/:token', passwordResetLimiter, resetPassword);
 // ======================================================
 
 router.use(protect);
+router.use(secureAuthenticatedUserMediaResponse);
 
 // ======================================================
 // PROTECTED USER ROUTES
