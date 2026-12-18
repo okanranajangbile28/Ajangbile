@@ -1,15 +1,10 @@
 import { CheckCircle, ShoppingBag, ArrowRight } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useEffect } from "react";
 
 const OrderPage = () => {
   const [searchParams] = useSearchParams();
 
   const sessionId = searchParams.get("session_id");
-
-  useEffect(() => {
-    document.title = "Ajangbile Heritage | Payment Successful";
-  }, []);
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center px-6 py-20">

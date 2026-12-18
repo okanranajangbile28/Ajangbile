@@ -30,10 +30,6 @@ const ProductsPage = () => {
   );
 
   useEffect(() => {
-    document.title = "Ajangbile Heritage | Shop";
-  }, []);
-
-  useEffect(() => {
     const category = searchParams.get("category");
 
     if (category) {

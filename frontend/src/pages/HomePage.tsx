@@ -16,10 +16,6 @@ const HomePage = () => {
 
   const [showBestSeller, setShowBestSeller] = useState(false);
 
-  useEffect(() => {
-    document.title = "Okanran Ajangbile | Home";
-  }, []);
-
   /*
    * Find the Fun with the 16 Major Odu product
    * from the same products already loaded for FeaturedProducts.

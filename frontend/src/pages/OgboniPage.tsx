@@ -112,7 +112,7 @@ function OgboniPage() {
         <div className="flex flex-col md:flex-row items-center gap-8 mb-16">
           <img
             src={ogboniLogo}
-            alt="Ogboni Logo"
+            alt="Confederation of Ogboni Aborigine Fraternity of Nigeria logo"
             className="w-40 h-40 object-contain"
           />
 
@@ -158,8 +158,10 @@ function OgboniPage() {
           <div>
             <img
               src={eldersImage}
-              alt="Ogboni Elders"
+              alt="Paired Ogboni figures joined by a chain on a display base"
               className="rounded-3xl shadow-2xl w-full"
+              loading="lazy"
+              decoding="async"
             />
           </div>
         </div>

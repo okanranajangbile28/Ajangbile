@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import axios, { AxiosError } from "axios";
 import FormInput from "../components/global_components/FormInput";
 import FormTextArea from "../components/global_components/FormTextArea";
@@ -15,10 +15,6 @@ interface ContactResponse {
 }
 
 const ContactPage = () => {
-  useEffect(() => {
-    document.title = "Ajangbile Heritage | Contact";
-  }, []);
-
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState("");
   const [error, setError] = useState("");
@@ -85,9 +81,9 @@ const ContactPage = () => {
           {/* Left Side */}
           <div className="flex flex-col gap-[30px]">
             <div className="flex flex-col gap-[20px]">
-              <div className="font-Manrope font-semibold text-[24px] md:text-[36px] leading-[127%] text-[#011334]">
+              <h1 className="font-Manrope font-semibold text-[24px] md:text-[36px] leading-[127%] text-[#011334]">
                 Talk With Us
-              </div>
+              </h1>
 
               <div className="font-Manrope font-normal text-[16px] leading-[26px] text-[#011334]">
                 Questions, comments, or suggestions? Simply fill in the form and

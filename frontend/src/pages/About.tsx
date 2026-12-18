@@ -1,21 +1,15 @@
-import { useEffect } from "react";
-
 const About = () => {
-  useEffect(() => {
-    document.title = "Okanran Ajangbile | About";
-  }, []);
-
   return (
     <div className="md:pl-[84px] px-[16px] sm:px-[32px] md:pr-[62px] pt-[20px] pb-[80px] flex flex-col gap-[17px]">
-      <div className="font-Open text-[20px] leading-[32px] self-stretch text-[#c4c4c4]">
+      <h1 className="font-Open text-[20px] leading-[32px] self-stretch text-[#c4c4c4]">
         About Us
-      </div>
+      </h1>
 
       <div className="flex flex-col self-stretch gap-[32px]">
         <div className="flex flex-col gap-[16px]">
-          <div className="capitalize font-Manrope text-[24px] sm:text-[32px] leading-[125%] self-stretch text-[#4b0082]">
+          <h2 className="capitalize font-Manrope text-[24px] sm:text-[32px] leading-[125%] self-stretch text-[#4b0082]">
             Get to Know Okanran Ajangbile
-          </div>
+          </h2>
 
           <div className="font-Open font-light text-[14px] sm:text-[18px] leading-[178%] text-[rgba(0,0,0,0.7)]">
             Okanran Ajangbile is dedicated to preserving, promoting, and
@@ -33,9 +27,9 @@ const About = () => {
         </div>
 
         <div className="flex flex-col gap-[16px]">
-          <div className="capitalize font-Manrope text-[24px] sm:text-[32px] leading-[125%] self-stretch text-[#4b0082]">
+          <h2 className="capitalize font-Manrope text-[24px] sm:text-[32px] leading-[125%] self-stretch text-[#4b0082]">
             Who We Are
-          </div>
+          </h2>
 
           <div className="font-Open font-light text-[14px] sm:text-[18px] leading-[178%] text-[rgba(0,0,0,0.7)]">
             We are practitioners, researchers, and custodians of indigenous

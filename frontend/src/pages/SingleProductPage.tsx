@@ -12,6 +12,7 @@ import { AddToCart } from "../features/cartFeature/cart";
 
 import { Loading } from "../components/global_components";
 import ImageWithSkeleton from "../components/global_components/ImageWithSkeleton";
+import { SeoHead, SITE_ORIGIN } from "../seo/SeoHead";
 
 const SingleProductPage = () => {
   const { id } = useParams();
@@ -31,21 +32,85 @@ const SingleProductPage = () => {
   }, [dispatch, id]);
 
   useEffect(() => {
-    if (single_product.productName) {
-      document.title = `${single_product.productName} | Ajangbile Heritage`;
-    }
-  }, [single_product.productName]);
-
-  useEffect(() => {
     setSelectedImage(0);
   }, [single_product]);
 
+  const matchesProductRoute =
+    typeof id === "string" &&
+    typeof single_product._id === "string" &&
+    single_product._id.toLowerCase() === id.toLowerCase() &&
+    Boolean(single_product.productName);
+  const canonicalPath = `/shop/${id || ""}`;
+  const productImages = Array.isArray(single_product.images)
+    ? single_product.images.filter((image) => image.startsWith("https://"))
+    : [];
+  const productSchema = matchesProductRoute
+    ? {
+        "@type": "Product",
+        "@id": `${SITE_ORIGIN}${canonicalPath}#product`,
+        name: single_product.productName,
+        description: single_product.description,
+        ...(productImages.length ? { image: productImages } : {}),
+        category: single_product.category,
+        brand: { "@id": `${SITE_ORIGIN}/#organization` },
+        offers: {
+          "@type": "Offer",
+          url: `${SITE_ORIGIN}${canonicalPath}`,
+          price: Number(single_product.price).toFixed(2),
+          priceCurrency: "USD",
+          availability: `https://schema.org/${
+            single_product.totalQuantity > 0 ? "InStock" : "OutOfStock"
+          }`,
+        },
+      }
+    : undefined;
+
   if (single_product_loading) {
-    return <Loading />;
+    return (
+      <>
+        <SeoHead
+          title="Product | Ajangbile Heritage"
+          description="View a product from Ajangbile Heritage."
+          canonicalPath={canonicalPath}
+          robots="noindex, follow"
+          pageType="Product"
+        />
+        <Loading />
+      </>
+    );
   }
 
   return (
-    <div className="bg-gray-50">
+    <>
+      <SeoHead
+        title={
+          matchesProductRoute
+            ? `${single_product.productName} | Ajangbile Heritage`
+            : "Product Not Found | Ajangbile Heritage"
+        }
+        description={
+          matchesProductRoute
+            ? single_product.description
+            : "This product could not be found."
+        }
+        canonicalPath={canonicalPath}
+        robots={matchesProductRoute ? "index, follow" : "noindex, follow"}
+        pageType="Product"
+        openGraphType="website"
+        image={productImages[0]}
+        imageAlt={single_product.productName || "Ajangbile Heritage product"}
+        breadcrumbs={
+          matchesProductRoute
+            ? [
+                { name: "Home", path: "/" },
+                { name: "Shop", path: "/shop" },
+                { name: single_product.productName, path: canonicalPath },
+              ]
+            : undefined
+        }
+        jsonLd={productSchema ? [productSchema] : undefined}
+      />
+      <div className="bg-gray-50">
       {/* HERO */}
 
       <section className="bg-gradient-to-r from-purple-950 via-purple-900 to-purple-800 py-20">
@@ -198,7 +263,8 @@ const SingleProductPage = () => {
       </section>
 
       <SuggestedProducts />
-    </div>
+      </div>
+    </>
   );
 };
 

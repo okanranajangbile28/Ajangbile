@@ -36,8 +36,6 @@ const CheckoutPage = () => {
   // ======================================================
 
   useEffect(() => {
-    document.title = "Ajangbile Heritage | Checkout";
-
     dispatch(countCartTotal());
   }, [dispatch]);
 

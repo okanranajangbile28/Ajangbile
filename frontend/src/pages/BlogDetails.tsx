@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import styled from "styled-components";
+import {
+  createBlogPostingSchema,
+  SeoHead,
+  SITE_ORIGIN,
+} from "../seo/SeoHead";
 
 interface Blog {
   _id: string;
@@ -12,6 +17,7 @@ interface Blog {
   category: string;
   author: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 const BlogDetails = () => {
@@ -31,9 +37,6 @@ const BlogDetails = () => {
 
         setBlog(data.blog || null);
 
-        if (data.blog) {
-          document.title = `${data.blog.title} | Ajangbile Heritage`;
-        }
       } catch (err) {
         console.error("Failed to load blog:", err);
       } finally {
@@ -47,26 +50,74 @@ const BlogDetails = () => {
   }, [slug]);
 
   if (loading) {
-    return <div className="py-24 text-center text-xl">Loading article...</div>;
+    return (
+      <>
+        <SeoHead
+          title="Article | Ajangbile Heritage"
+          description="Read an article from Ajangbile Heritage."
+          canonicalPath={`/blog/${slug || ""}`}
+          robots="noindex, follow"
+          pageType="Article"
+        />
+        <div className="py-24 text-center text-xl">Loading article...</div>
+      </>
+    );
   }
 
   if (!blog) {
     return (
-      <div className="max-w-5xl mx-auto py-20 px-6 text-center">
-        <h2 className="text-3xl font-bold mb-4">Article not found</h2>
+      <>
+        <SeoHead
+          title="Article Not Found | Ajangbile Heritage"
+          description="This Ajangbile Heritage article could not be found."
+          canonicalPath={`/blog/${slug || ""}`}
+          robots="noindex, follow"
+          pageType="Article"
+        />
+        <div className="max-w-5xl mx-auto py-20 px-6 text-center">
+          <h2 className="text-3xl font-bold mb-4">Article not found</h2>
 
-        <Link
-          to="/blog"
-          className="text-purple-700 font-semibold hover:underline"
-        >
-          ← Back to Blog
-        </Link>
-      </div>
+          <Link
+            to="/blog"
+            className="text-purple-700 font-semibold hover:underline"
+          >
+            ← Back to Blog
+          </Link>
+        </div>
+      </>
     );
   }
 
+  const canonicalPath = `/blog/${blog.slug}`;
+  const articleUrl = `${SITE_ORIGIN}${canonicalPath}`;
+  const articleSchema = createBlogPostingSchema({
+    title: blog.title,
+    description: blog.excerpt,
+    url: articleUrl,
+    image: blog.coverImage,
+    author: blog.author,
+    datePublished: blog.createdAt,
+    dateModified: blog.updatedAt,
+  });
+
   return (
-    <article className="max-w-5xl mx-auto py-16 px-6">
+    <>
+      <SeoHead
+        title={`${blog.title} | Ajangbile Heritage`}
+        description={blog.excerpt}
+        canonicalPath={canonicalPath}
+        pageType="WebPage"
+        openGraphType="article"
+        image={blog.coverImage}
+        imageAlt={blog.title}
+        breadcrumbs={[
+          { name: "Home", path: "/" },
+          { name: "Blog", path: "/blog" },
+          { name: blog.title, path: canonicalPath },
+        ]}
+        jsonLd={[articleSchema]}
+      />
+      <article className="max-w-5xl mx-auto py-16 px-6">
       {/* FEATURED IMAGE */}
       <div className="w-full bg-gray-100 rounded-2xl overflow-hidden mb-10">
         <img
@@ -112,7 +163,8 @@ const BlogDetails = () => {
           ← Back to all articles
         </Link>
       </div>
-    </article>
+      </article>
+    </>
   );
 };
 

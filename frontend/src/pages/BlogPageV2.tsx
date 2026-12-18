@@ -17,8 +17,6 @@ const BlogPageV2 = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    document.title = "Blog | Ajangbile Heritage";
-
     const loadBlogs = async () => {
       try {
         const res = await fetch(

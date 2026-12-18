@@ -20,6 +20,7 @@ import UserRoutes from "../features/userFeature/user/UserRoutes";
 import AdminRoutes from "../features/adminFeature/admin/AdminRoutes";
 
 import ScrollToTop from "../components/global_components/ScrollToTop";
+import { RouteSeoManager } from "../seo/SeoHead";
 
 import FAQ from "../components/home/FAQ";
 
@@ -148,6 +149,9 @@ const BlogDetails = lazy(() => import("../pages/BlogDetails"));
 
 // Ogboni Blog
 const OgboniBlogDetails = lazy(() => import("../pages/OgboniBlogDetails"));
+const OgboniBlogListPage = lazy(
+  () => import("../pages/OgboniBlogListPage"),
+);
 
 // Admin Blog
 const AdminBlogForm = lazy(
@@ -161,6 +165,7 @@ const AdminBlogForm = lazy(
 const App = () => {
   return (
     <Router>
+      <RouteSeoManager />
       <ScrollToTop />
 
       <Suspense fallback={<Loading />}>
@@ -207,6 +212,8 @@ const App = () => {
                 OGBONI BLOG
             ================================================== */}
 
+            <Route path="/ogboni-blog" element={<OgboniBlogListPage />} />
+
             <Route path="/ogboni-blog/:slug" element={<OgboniBlogDetails />} />
 
             {/* ==================================================
@@ -225,7 +232,7 @@ const App = () => {
 
             <Route path="/contact" element={<ContactPage />} />
 
-            <Route path="/FAQ" element={<FAQ />} />
+            <Route path="/faq" element={<FAQ />} />
 
             <Route path="/ifa" element={<IfaPage />} />
 

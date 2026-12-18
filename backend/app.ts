@@ -38,6 +38,7 @@ import adminInitiationPaymentRoutes from './routes/adminInitiationPaymentRoutes'
 import announcementRouter from './routes/announcementRoutes';
 import soroRouter from './routes/soroRoutes';
 import ilediOgboniPostRouter from './routes/ilediOgboniPostRoutes';
+import seoRouter from './routes/seoRoutes';
 
 // ======================================================
 // START EXPRESS APP
@@ -473,6 +474,12 @@ app.use('/api/blog-v2', blogV2Router);
 // ======================================================
 
 app.use('/api/ogboni-blog', ogboniBlogRouter);
+
+// ======================================================
+// PUBLIC SEO ENDPOINTS
+// ======================================================
+
+app.use('/api/seo', seoRouter);
 
 // ======================================================
 // MEMBER SIGNUP

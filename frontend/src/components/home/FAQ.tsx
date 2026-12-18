@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { useLocation } from "react-router-dom";
 
 function FAQ() {
+  const { pathname } = useLocation();
+  const isFaqRoute = pathname.toLowerCase().replace(/\/+$/, "") === "/faq";
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   const faqs = [
@@ -175,9 +178,15 @@ function FAQ() {
             Frequently Asked Questions
           </p>
 
-          <h2 className="text-4xl md:text-5xl font-bold text-[#4b0082] mt-3">
-            Frequently Asked Questions
-          </h2>
+          {isFaqRoute ? (
+            <h1 className="text-4xl md:text-5xl font-bold text-[#4b0082] mt-3">
+              Frequently Asked Questions
+            </h1>
+          ) : (
+            <h2 className="text-4xl md:text-5xl font-bold text-[#4b0082] mt-3">
+              Frequently Asked Questions
+            </h2>
+          )}
 
           <p className="text-gray-600 max-w-3xl mx-auto mt-5 text-lg leading-8">
             Find answers to some of the most common questions about Ajangbile

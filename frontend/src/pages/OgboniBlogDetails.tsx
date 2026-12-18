@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import {
+  createBlogPostingSchema,
+  SeoHead,
+  SITE_ORIGIN,
+} from "../seo/SeoHead";
 
 interface OgboniBlog {
   _id: string;
@@ -13,6 +18,7 @@ interface OgboniBlog {
   readingTime: number;
   views: number;
   createdAt: string;
+  updatedAt?: string;
 }
 
 interface OgboniBlogResponse {
@@ -42,7 +48,6 @@ const OgboniBlogDetails = () => {
 
         setBlog(data.blog);
 
-        document.title = `${data.blog.title} | Ogboni | Ajangbile Heritage`;
       } catch (err: unknown) {
         console.error("Failed to load Ogboni article:", err);
 
@@ -66,33 +71,80 @@ const OgboniBlogDetails = () => {
 
   if (loading) {
     return (
-      <div className="py-24 text-center text-xl">Loading Ogboni article...</div>
+      <>
+        <SeoHead
+          title="Ogboni Article | Ajangbile Heritage"
+          description="Read a publicly published Ogboni article."
+          canonicalPath={`/ogboni-blog/${slug || ""}`}
+          robots="noindex, follow"
+          pageType="Article"
+        />
+        <div className="py-24 text-center text-xl">
+          Loading Ogboni article...
+        </div>
+      </>
     );
   }
 
   if (error || !blog) {
     return (
-      <div className="max-w-4xl mx-auto px-6 py-24 text-center">
-        <h1 className="text-3xl font-bold text-[#4b0082] mb-4">
-          Article Not Found
-        </h1>
+      <>
+        <SeoHead
+          title="Ogboni Article Not Found | Ajangbile Heritage"
+          description="This publicly published Ogboni article could not be found."
+          canonicalPath={`/ogboni-blog/${slug || ""}`}
+          robots="noindex, follow"
+          pageType="Article"
+        />
+        <div className="max-w-4xl mx-auto px-6 py-24 text-center">
+          <h1 className="text-3xl font-bold text-[#4b0082] mb-4">
+            Article Not Found
+          </h1>
 
-        <p className="text-gray-600 mb-8">
-          {error || "This Ogboni article could not be found."}
-        </p>
+          <p className="text-gray-600 mb-8">
+            {error || "This Ogboni article could not be found."}
+          </p>
 
-        <Link
-          to="/ogboni"
-          className="inline-block bg-[#4b0082] text-white px-6 py-3 rounded-full"
-        >
-          Back to Ogboni
-        </Link>
-      </div>
+          <Link
+            to="/ogboni"
+            className="inline-block bg-[#4b0082] text-white px-6 py-3 rounded-full"
+          >
+            Back to Ogboni
+          </Link>
+        </div>
+      </>
     );
   }
 
+  const canonicalPath = `/ogboni-blog/${blog.slug}`;
+  const articleUrl = `${SITE_ORIGIN}${canonicalPath}`;
+  const articleSchema = createBlogPostingSchema({
+    title: blog.title,
+    description: blog.excerpt,
+    url: articleUrl,
+    image: blog.coverImage,
+    author: blog.author,
+    datePublished: blog.createdAt,
+    dateModified: blog.updatedAt,
+  });
+
   return (
-    <article className="bg-purple-950 min-h-screen text-white">
+    <>
+      <SeoHead
+        title={`${blog.title} | Ogboni | Ajangbile Heritage`}
+        description={blog.excerpt}
+        canonicalPath={canonicalPath}
+        openGraphType="article"
+        image={blog.coverImage}
+        imageAlt={blog.title}
+        breadcrumbs={[
+          { name: "Home", path: "/" },
+          { name: "COAFN", path: "/ogboni" },
+          { name: blog.title, path: canonicalPath },
+        ]}
+        jsonLd={[articleSchema]}
+      />
+      <article className="bg-purple-950 min-h-screen text-white">
       <div className="max-w-5xl mx-auto px-6 py-16">
         <Link
           to="/ogboni"
@@ -154,7 +206,8 @@ const OgboniBlogDetails = () => {
           </Link>
         </div>
       </div>
-    </article>
+      </article>
+    </>
   );
 };
 

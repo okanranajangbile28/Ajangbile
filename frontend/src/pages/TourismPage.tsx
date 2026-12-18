@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { Link } from "react-router-dom";
 
 const destinations = [
@@ -29,10 +28,6 @@ const destinations = [
 ];
 
 const TourismPage = () => {
-  useEffect(() => {
-    document.title = "Tourism | Okanran Ajangbile";
-  }, []);
-
   return (
     <div className="min-h-screen bg-gradient-to-b from-purple-50 via-white to-purple-100 text-gray-900">
       {/* =====================================================

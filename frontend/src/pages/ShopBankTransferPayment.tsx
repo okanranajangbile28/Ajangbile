@@ -158,8 +158,6 @@ const ShopBankTransferPayment = () => {
   // ======================================================
 
   useEffect(() => {
-    document.title = "Ajangbile Heritage | Bank Transfer Payment";
-
     dispatch(countCartTotal());
   }, [dispatch]);
 
