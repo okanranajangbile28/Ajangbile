@@ -1,6 +1,7 @@
 import { useEffect, useState, ChangeEvent, FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import { useAuthorizedOgboniMember } from "../features/userFeature/user/OgboniMemberRoutes";
 
 interface Member {
   _id?: string;
@@ -18,6 +19,7 @@ interface Member {
 
 const OgboniEditProfile = () => {
   const navigate = useNavigate();
+  const authorizedMember = useAuthorizedOgboniMember();
 
   const [member, setMember] = useState<Member>({
     fullName: "",
@@ -36,15 +38,8 @@ const OgboniEditProfile = () => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    const stored = localStorage.getItem("ogboniMember");
-
-    if (!stored) {
-      navigate("/ogboni-login");
-      return;
-    }
-
-    setMember(JSON.parse(stored));
-  }, [navigate]);
+    if (authorizedMember) setMember(authorizedMember);
+  }, [authorizedMember]);
 
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
@@ -66,6 +61,13 @@ const OgboniEditProfile = () => {
 
     if (!member._id) return;
 
+    const token = localStorage.getItem("ogboniToken");
+
+    if (!token) {
+      navigate("/ogboni-membership-check", { replace: true });
+      return;
+    }
+
     try {
       setSaving(true);
 
@@ -84,17 +86,16 @@ const OgboniEditProfile = () => {
         formData.append("image", photo);
       }
 
-      const { data } = await axios.patch(
+      await axios.patch(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/update-profile/${member._id}`,
         formData,
         {
           headers: {
             "Content-Type": "multipart/form-data",
+            Authorization: `Bearer ${token}`,
           },
         },
       );
-
-      localStorage.setItem("ogboniMember", JSON.stringify(data.user));
 
       alert("Profile updated successfully.");
 

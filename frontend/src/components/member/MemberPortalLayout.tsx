@@ -16,24 +16,7 @@ import {
   LogOut,
   ChevronRight,
 } from "lucide-react";
-
-interface Member {
-  _id?: string;
-  username?: string;
-  fullName?: string;
-  email?: string;
-  phoneNumber?: string;
-  gender?: string;
-  occupation?: string;
-  chiefTitle?: string;
-  ChiefTitle?: string;
-  chieftaincyTitle?: string;
-  state?: string;
-  lga?: string;
-  city?: string;
-  address?: string;
-  photo?: string;
-}
+import { useAuthorizedOgboniMember } from "../../features/userFeature/user/OgboniMemberRoutes";
 
 interface MemberPortalLayoutProps {
   children: React.ReactNode;
@@ -106,29 +89,8 @@ const MemberPortalLayout = ({ children }: MemberPortalLayoutProps) => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [member, setMember] = useState<Member | null>(null);
+  const member = useAuthorizedOgboniMember();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  useEffect(() => {
-    const storedMember = localStorage.getItem("ogboniMember");
-
-    if (!storedMember) {
-      navigate("/login", { replace: true });
-      return;
-    }
-
-    try {
-      const parsedMember = JSON.parse(storedMember);
-      setMember(parsedMember);
-    } catch (error) {
-      console.error("Unable to read member information:", error);
-
-      localStorage.removeItem("ogboniMember");
-      localStorage.removeItem("ogboniToken");
-
-      navigate("/login", { replace: true });
-    }
-  }, [navigate]);
 
   useEffect(() => {
     setMobileMenuOpen(false);

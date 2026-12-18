@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import MemberPortalLayout from "../components/member/MemberPortalLayout";
+import { useAuthorizedOgboniMember } from "../features/userFeature/user/OgboniMemberRoutes";
 
 interface Comment {
   _id?: string;
@@ -39,6 +40,7 @@ interface Post {
 }
 
 const OgboniCommunityHome = () => {
+  const currentMember = useAuthorizedOgboniMember();
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -192,16 +194,6 @@ const OgboniCommunityHome = () => {
    * CURRENT MEMBER
    * ============================================================
    */
-  const currentMember = (() => {
-    try {
-      const stored = localStorage.getItem("ogboniMember");
-
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
-    }
-  })();
-
   const currentMemberId = currentMember?._id;
 
   /*

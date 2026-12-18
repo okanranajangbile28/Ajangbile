@@ -128,7 +128,7 @@ export const createAnnouncement = async (req: Request, res: Response) => {
 
 export const getAnnouncements = async (_req: Request, res: Response) => {
   try {
-    const records = await Announcement.find().sort({
+    const records = await Announcement.find({ active: { $ne: false } }).sort({
       pinned: -1,
       createdAt: -1,
     });
@@ -137,6 +137,7 @@ export const getAnnouncements = async (_req: Request, res: Response) => {
       return { ...data, message: splitMeetingLink(data.message).message };
     });
 
+    res.set('Cache-Control', 'no-store');
     res.status(200).json({
       success: true,
       announcements,

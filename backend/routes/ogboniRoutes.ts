@@ -4,6 +4,8 @@ import rateLimit from 'express-rate-limit';
 import {
   registerMember,
   loginMember,
+  getOgboniMemberSession,
+  getOgboniLearningContent,
   getAllMembers,
   getMemberDirectory,
   getRejectedMembers,
@@ -101,6 +103,10 @@ router.post('/forgot-password', forgotPasswordLimiter, forgotPassword);
 router.patch('/reset-password/:token', resetPasswordLimiter, resetPassword);
 
 // ================= APPROVED MEMBER ROUTES =================
+
+router.get('/session', protectOgboniMember, getOgboniMemberSession);
+
+router.get('/learning', protectOgboniMember, getOgboniLearningContent);
 
 router.get('/directory', protectOgboniMember, getMemberDirectory);
 

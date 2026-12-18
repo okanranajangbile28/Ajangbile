@@ -86,7 +86,7 @@ export const protectOgboniMember = async (
     }
 
     // Verify current approval status
-    if (member.approved !== true) {
+    if (member.approved !== true || member.rejectedAt) {
       return next(
         new AppError('Your Ogboni membership is no longer approved.', 403),
       );

@@ -18,24 +18,7 @@ import {
 } from "lucide-react";
 
 import MemberPortalLayout from "../components/member/MemberPortalLayout";
-
-interface Member {
-  _id?: string;
-  username?: string;
-  fullName?: string;
-  email?: string;
-  phoneNumber?: string;
-  gender?: string;
-  occupation?: string;
-  chiefTitle?: string;
-  ChiefTitle?: string;
-  chieftaincyTitle?: string;
-  state?: string;
-  lga?: string;
-  city?: string;
-  address?: string;
-  photo?: string;
-}
+import { useAuthorizedOgboniMember } from "../features/userFeature/user/OgboniMemberRoutes";
 
 interface Announcement {
   _id: string;
@@ -51,19 +34,20 @@ interface Announcement {
 const OgboniDashboard = () => {
   const navigate = useNavigate();
 
-  const [member, setMember] = useState<Member | null>(null);
+  const member = useAuthorizedOgboniMember();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
 
-  const memberTitle =
-    member?.chiefTitle ||
-    member?.ChiefTitle ||
-    member?.chieftaincyTitle ||
-    "Not Assigned";
+  const memberTitle = member?.chiefTitle || "Not Assigned";
 
   const fetchAnnouncements = useCallback(async () => {
     try {
+      const token = localStorage.getItem("ogboniToken");
+
+      if (!token) return;
+
       const res = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/api/announcements`,
+        { headers: { Authorization: `Bearer ${token}` } },
       );
 
       setAnnouncements(
@@ -75,27 +59,8 @@ const OgboniDashboard = () => {
   }, []);
 
   useEffect(() => {
-    const storedMember = localStorage.getItem("ogboniMember");
-
-    if (!storedMember) {
-      navigate("/login", { replace: true });
-      return;
-    }
-
-    try {
-      setMember(JSON.parse(storedMember));
-    } catch (error) {
-      console.error("Unable to load member information:", error);
-
-      localStorage.removeItem("ogboniMember");
-      localStorage.removeItem("ogboniToken");
-
-      navigate("/login", { replace: true });
-      return;
-    }
-
     fetchAnnouncements();
-  }, [navigate, fetchAnnouncements]);
+  }, [fetchAnnouncements]);
 
   const activeAnnouncements = announcements.filter(
     (item) => item.category === "Announcement" && item.active !== false,

@@ -91,10 +91,6 @@ const OgboniLoginPage = () => {
         localStorage.setItem("ogboniToken", data.token);
       }
 
-      if (data.user) {
-        localStorage.setItem("ogboniMember", JSON.stringify(data.user));
-      }
-
       navigate("/ogboni-community", {
         replace: true,
       });

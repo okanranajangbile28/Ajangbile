@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -13,55 +12,14 @@ import {
 } from "lucide-react";
 
 import MemberPortalLayout from "../components/member/MemberPortalLayout";
-
-interface Member {
-  _id?: string;
-  username?: string;
-  fullName?: string;
-  email?: string;
-  phoneNumber?: string;
-  gender?: string;
-  occupation?: string;
-  chiefTitle?: string;
-  ChiefTitle?: string;
-  chieftaincyTitle?: string;
-  state?: string;
-  lga?: string;
-  city?: string;
-  address?: string;
-  photo?: string;
-}
+import { useAuthorizedOgboniMember } from "../features/userFeature/user/OgboniMemberRoutes";
 
 const MemberProfile = () => {
   const navigate = useNavigate();
 
-  const [member, setMember] = useState<Member | null>(null);
+  const member = useAuthorizedOgboniMember();
 
-  useEffect(() => {
-    const storedMember = localStorage.getItem("ogboniMember");
-
-    if (!storedMember) {
-      navigate("/login", { replace: true });
-      return;
-    }
-
-    try {
-      setMember(JSON.parse(storedMember));
-    } catch (error) {
-      console.error("Unable to load member profile:", error);
-
-      localStorage.removeItem("ogboniMember");
-      localStorage.removeItem("ogboniToken");
-
-      navigate("/login", { replace: true });
-    }
-  }, [navigate]);
-
-  const memberTitle =
-    member?.chiefTitle ||
-    member?.ChiefTitle ||
-    member?.chieftaincyTitle ||
-    "Not Assigned";
+  const memberTitle = member?.chiefTitle || "Not Assigned";
 
   const displayName = member?.fullName || "Member";
 

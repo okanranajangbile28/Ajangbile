@@ -6,6 +6,7 @@ import validator from 'validator';
 import { isValidObjectId } from 'mongoose';
 
 import OgboniMember from '../models/OgboniMember';
+import { ogboniLearningContent } from '../data/ogboniLearningContent';
 
 import { sendApprovalEmail, sendPasswordResetEmail } from '../utils/sendEmail';
 
@@ -221,11 +222,79 @@ export const loginMember = async (
       success: true,
       message: 'Login successful',
       token,
-      user: user.toObject(),
+      user: {
+        _id: user._id.toString(),
+        username: user.username,
+        email: user.email,
+        fullName: user.fullName,
+        photo: user.photo,
+        phoneNumber: user.phoneNumber,
+        gender: user.gender,
+        dateOfBirth: user.dateOfBirth,
+        occupation: user.occupation,
+        chiefTitle: user.chiefTitle,
+        state: user.state,
+        lga: user.lga,
+        city: user.city,
+        address: user.address,
+        approved: true,
+      },
     });
   } catch {
     handleError(res, 'login');
   }
+};
+
+// ================= APPROVED MEMBER SESSION =================
+
+export const getOgboniMemberSession = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const member = req.ogboniMember;
+
+  if (!member) {
+    res.status(401).json({
+      success: false,
+      message: 'Ogboni member authentication required.',
+    });
+    return;
+  }
+
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({
+    success: true,
+    member: {
+      _id: member._id.toString(),
+      username: member.username,
+      email: member.email,
+      fullName: member.fullName,
+      photo: member.photo,
+      phoneNumber: member.phoneNumber,
+      gender: member.gender,
+      dateOfBirth: member.dateOfBirth,
+      occupation: member.occupation,
+      chiefTitle: member.chiefTitle,
+      state: member.state,
+      lga: member.lga,
+      city: member.city,
+      address: member.address,
+      approved: true,
+    },
+  });
+};
+
+// ================= MEMBER HERITAGE CONTENT =================
+
+export const getOgboniLearningContent = (
+  _req: Request,
+  res: Response,
+): void => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({
+    success: true,
+    content: ogboniLearningContent,
+  });
 };
 
 // ================= GET ALL MEMBERS =================

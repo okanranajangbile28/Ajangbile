@@ -17,6 +17,7 @@ const AdminOrdersPage = lazy(() => import("../pages/AdminOrdersPage"));
 const AdminLogin = lazy(() => import("../pages/AdminLogin"));
 
 import UserRoutes from "../features/userFeature/user/UserRoutes";
+import OgboniMemberRoutes from "../features/userFeature/user/OgboniMemberRoutes";
 import AdminRoutes from "../features/adminFeature/admin/AdminRoutes";
 
 import ScrollToTop from "../components/global_components/ScrollToTop";
@@ -397,31 +398,33 @@ export const AppRoutes = ({
               portal experience.
           ================================================== */}
 
-          <Route path="/ogboni-community" element={<OgboniCommunityHome />} />
+          <Route element={<OgboniMemberRoutes />}>
+            <Route path="/ogboni-community" element={<OgboniCommunityHome />} />
 
-          <Route path="/ogboni-dashboard" element={<OgboniDashboard />} />
+            <Route path="/ogboni-dashboard" element={<OgboniDashboard />} />
 
-          <Route path="/member-profile" element={<MemberProfile />} />
+            <Route path="/member-profile" element={<MemberProfile />} />
 
-          <Route path="/ogboni-edit-profile" element={<OgboniEditProfile />} />
+            <Route path="/ogboni-edit-profile" element={<OgboniEditProfile />} />
 
-          <Route path="/member-directory" element={<MemberDirectory />} />
+            <Route path="/member-directory" element={<MemberDirectory />} />
 
-          <Route path="/member-directory/:id" element={<MemberDetails />} />
+            <Route path="/member-directory/:id" element={<MemberDetails />} />
 
-          <Route path="/heritage-learning" element={<HeritageLearning />} />
+            <Route path="/heritage-learning" element={<HeritageLearning />} />
 
-          <Route path="/gallery" element={<Gallery />} />
+            <Route path="/gallery" element={<Gallery />} />
 
-          <Route path="/notifications" element={<Notifications />} />
+            <Route path="/notifications" element={<Notifications />} />
 
-          <Route path="/member-settings" element={<MemberSettings />} />
+            <Route path="/member-settings" element={<MemberSettings />} />
 
-          <Route path="/announcements" element={<Announcements />} />
+            <Route path="/announcements" element={<Announcements />} />
 
-          <Route path="/weekly-updates" element={<WeeklyUpdates />} />
+            <Route path="/weekly-updates" element={<WeeklyUpdates />} />
 
-          <Route path="/events" element={<Events />} />
+            <Route path="/events" element={<Events />} />
+          </Route>
 
           {/* ==================================================
               OGBONI ADMIN

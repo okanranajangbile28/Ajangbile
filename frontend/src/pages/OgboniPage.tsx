@@ -154,7 +154,7 @@ function OgboniPage() {
               <br />
               Existing members can visit the{" "}
               <Link
-                to="/iledi-ajangbile"
+                to="/ogboni-membership-check"
                 className="text-yellow-300 underline underline-offset-4 hover:text-yellow-200"
               >
                 Iledi Ajangbile members' portal

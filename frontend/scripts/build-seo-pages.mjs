@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createServer, loadEnv } from 'vite';
 
@@ -590,7 +590,11 @@ const coafnPageNode = coafnGraph.find(
   (node) => node['@id'] === 'https://ajangbileheritage.com/ogboni#webpage',
 );
 assert.equal(coafnGraph.filter((node) => node['@id'] === coafnId).length, 1);
-assert.equal(ajangbileNode?.department?.['@id'], coafnId);
+assert.equal(
+  ajangbileNode?.department,
+  undefined,
+  'Do not classify COAFN as a department without administrator confirmation.',
+);
 assert.equal(
   coafnNode?.name,
   'Confederation of Ogboni Aborigine Fraternity of Nigeria',
@@ -609,7 +613,7 @@ assert.equal(
 );
 assert.equal(
   coafnPageNode?.relatedLink,
-  'https://ajangbileheritage.com/iledi-ajangbile',
+  'https://ajangbileheritage.com/ogboni-membership-check',
 );
 assert.ok(
   coafnGraph.some((node) => node['@type'] === 'BreadcrumbList'),
@@ -627,6 +631,114 @@ await verifyRouteHtml('/signup', [
 ]);
 
 for (const routePath of [
+  '/ogboni-membership-check',
+  '/iledi-ajangbile',
+  '/become-member',
+]) {
+  const routeHtmlPath = path.join(
+    distDirectory,
+    ...routePath.split('/').filter(Boolean),
+    'index.html',
+  );
+  const routeHtml = await readFile(routeHtmlPath, 'utf8');
+
+  assert.ok(
+    routeHtml.includes('content="noindex, follow"'),
+    `${routePath} must be noindex in its initial HTML.`,
+  );
+  assert.ok(
+    !PUBLIC_SEO_PATHS.includes(routePath),
+    `${routePath} must not be listed as an indexable public SEO route.`,
+  );
+}
+
+assert.ok(STATIC_NOINDEX_PATHS.includes('/iledi-ajangbile'));
+assert.ok(STATIC_NOINDEX_PATHS.includes('/become-member'));
+
+for (const routePath of STATIC_NOINDEX_PATHS) {
+  const routeHtmlPath = path.join(
+    distDirectory,
+    ...routePath.split('/').filter(Boolean),
+    'index.html',
+  );
+  const routeHtml = await readFile(routeHtmlPath, 'utf8');
+
+  assert.ok(
+    routeHtml.includes('content="noindex, follow"'),
+    `${routePath} must be noindex in its initial HTML.`,
+  );
+  assert.ok(
+    !PUBLIC_SEO_PATHS.includes(routePath),
+    `${routePath} must be excluded from indexable public SEO routes.`,
+  );
+}
+
+const membershipCheckSource = await readFile(
+  path.join(frontendRoot, 'src', 'pages', 'OgboniMembershipCheck.tsx'),
+  'utf8',
+);
+assert.ok(membershipCheckSource.includes('Are You an Ogboni Member?'));
+assert.ok(
+  membershipCheckSource.includes(
+    'Please confirm your membership status to continue. Select the option',
+  ),
+  'The existing membership-check instructions must remain unchanged.',
+);
+assert.ok(
+  membershipCheckSource.includes('to="/iledi-ajangbile"') &&
+    membershipCheckSource.includes('Yes, I am an Ogboni member'),
+  'The existing Yes membership-check destination must remain unchanged.',
+);
+assert.ok(
+  membershipCheckSource.includes('to="/become-member"') &&
+    membershipCheckSource.includes('No, I want to become a member'),
+  'The existing No membership-check destination must remain unchanged.',
+);
+assert.ok(
+  membershipCheckSource.includes(
+    'Membership applications and account access remain subject to',
+  ),
+  'The existing administrative-review notice must remain present.',
+);
+
+const ogboniPageSource = await readFile(
+  path.join(frontendRoot, 'src', 'pages', 'OgboniPage.tsx'),
+  'utf8',
+);
+assert.ok(!ogboniPageSource.includes('to="/iledi-ajangbile"'));
+assert.ok(ogboniPageSource.includes('to="/ogboni-membership-check"'));
+assert.ok(
+  (ogboniPageSource.match(/to="\/ogboni-membership-check"/g) || []).length >=
+    2,
+  'Public Login and Apply buttons must use the membership-check workflow.',
+);
+
+for (const [sourcePath, forbiddenPattern] of [
+  [
+    'src/pages/OgboniLoginPage.tsx',
+    /localStorage\.setItem\(["']ogboniMember["']/,
+  ],
+  [
+    'src/pages/OgboniEditProfile.tsx',
+    /localStorage\.setItem\(["']ogboniMember["']/,
+  ],
+  [
+    'src/pages/OgboniCommunityHome.tsx',
+    /localStorage\.getItem\(["']ogboniMember["']/,
+  ],
+  [
+    'src/features/userFeature/user/OgboniMemberRoutes.tsx',
+    /localStorage\.setItem\(["']ogboniMember["']/,
+  ],
+]) {
+  const source = await readFile(path.join(frontendRoot, sourcePath), 'utf8');
+  assert.ok(
+    !forbiddenPattern.test(source),
+    `Verified member profile data must not be persisted in localStorage: ${sourcePath}`,
+  );
+}
+
+for (const routePath of [
   '/blog/example-article',
   '/ogboni-blog/example-article',
   '/shop/507f1f77bcf86cd799439011',
@@ -635,6 +747,18 @@ for (const routePath of [
     getRouteMetadata(routePath).robots,
     'noindex, follow',
     `Public route ${routePath} must remain indexable while its record is loading.`,
+  );
+}
+
+for (const routePath of [
+  '/member-directory/507f1f77bcf86cd799439011',
+  '/ogboni-reset-password/opaque-token',
+  '/admin-reset-password/opaque-token',
+]) {
+  assert.equal(
+    getRouteMetadata(routePath).robots,
+    'noindex, follow',
+    `Private dynamic route ${routePath} must remain noindex.`,
   );
 }
 
@@ -655,5 +779,37 @@ try {
 } catch (error) {
   if (error?.code !== 'ENOENT') {
     throw error;
+  }
+}
+
+const listFiles = async (directory) => {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const nested = await Promise.all(
+    entries.map((entry) => {
+      const entryPath = path.join(directory, entry.name);
+      return entry.isDirectory() ? listFiles(entryPath) : [entryPath];
+    }),
+  );
+
+  return nested.flat();
+};
+
+const distributedFiles = await listFiles(distDirectory);
+const learningContentMarkers = [
+  'The Character, Responsibility & Legacy of an Ogboni',
+  'When others are overwhelmed by anger, fear or confusion',
+  'The Ajangbile Heritage is a responsibility entrusted',
+];
+
+for (const filePath of distributedFiles.filter((file) =>
+  /\.(?:html|js)$/i.test(file),
+)) {
+  const fileContents = await readFile(filePath, 'utf8');
+
+  for (const marker of learningContentMarkers) {
+    assert.ok(
+      !fileContents.includes(marker),
+      `Member-only learning copy must not ship in public frontend assets: ${path.relative(distDirectory, filePath)}`,
+    );
   }
 }

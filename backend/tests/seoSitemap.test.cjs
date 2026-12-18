@@ -15,6 +15,20 @@ test('the sitemap includes canonical public pages and the COAFN page', () => {
   assert.match(xml, /<loc>https:\/\/ajangbileheritage\.com\/faq<\/loc>/);
   assert.ok(PUBLIC_SITEMAP_PATHS.includes('/ogboni'));
   assert.doesNotMatch(xml, /\/admin|\/signup|\/checkout|\/member-directory/);
+  for (const privatePath of [
+    '/ogboni-membership-check',
+    '/iledi-ajangbile',
+    '/become-member',
+    '/login',
+    '/signup',
+    '/ogboni-dashboard',
+    '/ogboni-community',
+    '/events',
+    '/checkout',
+  ]) {
+    assert.ok(!PUBLIC_SITEMAP_PATHS.includes(privatePath), privatePath);
+    assert.doesNotMatch(xml, new RegExp(privatePath.replaceAll('/', '\\/')));
+  }
 });
 
 test('the sitemap includes only published articles and active products', () => {

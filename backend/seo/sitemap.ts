@@ -10,8 +10,6 @@ export const PUBLIC_SITEMAP_PATHS = [
   '/ogboni-blog',
   '/tourism',
   '/consultation',
-  '/iledi-ajangbile',
-  '/become-member',
   '/shop',
   '/blog',
   '/privacy',

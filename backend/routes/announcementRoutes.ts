@@ -38,7 +38,7 @@ const announcementMutationLimiter = rateLimit({
 
 router.get('/member-events', protectOgboniMember, getMemberEvents);
 
-router.get('/', getAnnouncements);
+router.get('/', protectOgboniMember, getAnnouncements);
 
 // All announcement writes are restricted to signed-in administrators.
 router.use(protect);

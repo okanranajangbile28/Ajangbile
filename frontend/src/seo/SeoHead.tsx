@@ -120,20 +120,22 @@ const publicPages: Record<string, StaticSeoMetadata> = {
     title: 'Iledi Ajangbile | Members Portal',
     description:
       'Visit the Iledi Ajangbile member portal to log in or create an account after membership approval.',
+    robots: 'noindex, follow',
     pageType: 'WebPage',
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: 'Iledi Ajangbile', path: '/iledi-ajangbile' },
+      { name: 'Member access', path: '/ogboni-membership-check' },
     ],
   },
   '/become-member': {
     title: 'Membership Application | Ajangbile Heritage',
     description:
       'Review the membership application information and begin an application with Ajangbile Heritage.',
+    robots: 'noindex, follow',
     pageType: 'WebPage',
     breadcrumbs: [
       { name: 'Home', path: '/' },
-      { name: 'Membership', path: '/become-member' },
+      { name: 'Membership application', path: '/ogboni-membership-check' },
     ],
   },
   '/shop': {
@@ -178,7 +180,9 @@ const publicPages: Record<string, StaticSeoMetadata> = {
   },
 };
 
-export const PUBLIC_SEO_PATHS = Object.keys(publicPages);
+export const PUBLIC_SEO_PATHS = Object.keys(publicPages).filter(
+  (path) => publicPages[path].robots !== 'noindex, follow',
+);
 
 const privateRoutePrefixes = [
   '/admin',
@@ -205,6 +209,8 @@ const privateRoutePrefixes = [
   '/weekly-updates',
   '/events',
   '/ogboni-membership-check',
+  '/iledi-ajangbile',
+  '/become-member',
   '/cart',
   '/checkout',
   '/order-success',
@@ -243,6 +249,8 @@ export const STATIC_NOINDEX_PATHS = [
   '/weekly-updates',
   '/events',
   '/ogboni-membership-check',
+  '/iledi-ajangbile',
+  '/become-member',
   '/admin/products',
   '/admin/products/create',
   '/admin/products/edit',
@@ -433,7 +441,7 @@ export const getJsonLd = (metadata: SeoMetadata, canonicalUrl: string) => {
 
   if (isCoafnPage) {
     pageNode.mainEntity = { '@id': coafnId };
-    pageNode.relatedLink = `${SITE_ORIGIN}/iledi-ajangbile`;
+    pageNode.relatedLink = `${SITE_ORIGIN}/ogboni-membership-check`;
   }
 
   const breadcrumbs = metadata.breadcrumbs?.length
@@ -457,7 +465,6 @@ export const getJsonLd = (metadata: SeoMetadata, canonicalUrl: string) => {
     name: SITE_NAME,
     alternateName: 'Okanran Ajangbile',
     url: `${SITE_ORIGIN}/`,
-    department: { '@id': coafnId },
     logo: {
       '@type': 'ImageObject',
       url: DEFAULT_IMAGE,
