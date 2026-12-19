@@ -122,6 +122,7 @@ export const createLegacyPrivateTargetPublicId = (
 interface MediaField {
   name: string;
   memberSignupOnly?: boolean;
+  publicIdField?: string;
 }
 
 interface ConfidentialCollection {
@@ -137,10 +138,14 @@ const confidentialCollections: ConfidentialCollection[] = [
     fields: [
       { name: 'photo' },
       { name: 'signature' },
-      { name: 'applicationFeeBankTransferReceipt' },
-      { name: 'applicationFeeBankTransferReceiptPublicId' },
-      { name: 'bankTransferReceipt' },
-      { name: 'bankTransferReceiptPublicId' },
+      {
+        name: 'applicationFeeBankTransferReceipt',
+        publicIdField: 'applicationFeeBankTransferReceiptPublicId',
+      },
+      {
+        name: 'bankTransferReceipt',
+        publicIdField: 'bankTransferReceiptPublicId',
+      },
     ],
   },
   { name: 'MemberSignupRequest', model: MemberSignupRequest, fields: [{ name: 'photo' }] },
@@ -150,8 +155,10 @@ const confidentialCollections: ConfidentialCollection[] = [
     name: 'Consultation',
     model: Consultation,
     fields: [
-      { name: 'bankTransferReceipt' },
-      { name: 'bankTransferReceiptPublicId' },
+      {
+        name: 'bankTransferReceipt',
+        publicIdField: 'bankTransferReceiptPublicId',
+      },
     ],
   },
   {
@@ -167,6 +174,9 @@ interface MigrationReference {
   documentId: mongoose.Types.ObjectId;
   field: string;
   originalValue: string;
+  publicIdField?: string;
+  originalPublicIdExists?: boolean;
+  originalPublicIdValue?: unknown;
 }
 
 interface MigrationAsset extends ParsedLegacyCloudinaryAsset {
@@ -174,7 +184,54 @@ interface MigrationAsset extends ParsedLegacyCloudinaryAsset {
   references: MigrationReference[];
   conflictingPublicReferences: number;
   formatConflict: boolean;
+  publicIdConflict: boolean;
 }
+
+export const buildMigrationReferenceFilter = (
+  reference: Pick<
+    MigrationReference,
+    | 'documentId'
+    | 'field'
+    | 'originalValue'
+    | 'publicIdField'
+    | 'originalPublicIdExists'
+    | 'originalPublicIdValue'
+  >,
+): Record<string, unknown> => {
+  const filter: Record<string, unknown> = {
+    _id: reference.documentId,
+    [reference.field]: reference.originalValue,
+  };
+
+  if (reference.publicIdField) {
+    filter[reference.publicIdField] = reference.originalPublicIdExists
+      ? reference.originalPublicIdValue
+      : { $exists: false };
+  }
+
+  return filter;
+};
+
+export const buildMigrationReferenceUpdate = (
+  reference: Pick<MigrationReference, 'field' | 'publicIdField'>,
+  targetPublicId: string,
+): { $set: Record<string, string> } => ({
+  $set: {
+    [reference.field]: targetPublicId,
+    ...(reference.publicIdField
+      ? { [reference.publicIdField]: targetPublicId }
+      : {}),
+  },
+});
+
+export const hasCompatibleCompanionPublicId = (
+  companionPublicId: unknown,
+  sourcePublicId: string,
+): boolean =>
+  companionPublicId === undefined ||
+  companionPublicId === null ||
+  companionPublicId === '' ||
+  (typeof companionPublicId === 'string' && companionPublicId === sourcePublicId);
 
 const isMemberSignupReference = (value: string): boolean =>
   /(?:^|\/)member-signups\//i.test(value) ||
@@ -239,7 +296,13 @@ const collectConfidentialReferences = async (
     for (const fieldSpec of collection.fields) {
       const cursor = collection.model.collection.find(
         { [fieldSpec.name]: { $type: 'string', $ne: '' } },
-        { projection: { _id: 1, [fieldSpec.name]: 1 } },
+        {
+          projection: {
+            _id: 1,
+            [fieldSpec.name]: 1,
+            ...(fieldSpec.publicIdField ? { [fieldSpec.publicIdField]: 1 } : {}),
+          },
+        },
       );
 
       for await (const document of cursor) {
@@ -277,6 +340,7 @@ const collectConfidentialReferences = async (
           references: [],
           conflictingPublicReferences: 0,
           formatConflict: false,
+          publicIdConflict: false,
         };
 
         // Refuse ambiguous content when the same source is referenced with
@@ -287,11 +351,29 @@ const collectConfidentialReferences = async (
           current.formatConflict = true;
         }
 
+        const originalPublicIdValue = fieldSpec.publicIdField
+          ? document[fieldSpec.publicIdField]
+          : undefined;
+        if (!hasCompatibleCompanionPublicId(originalPublicIdValue, parsed.publicId)) {
+          unsupportedReferences++;
+          current.publicIdConflict = true;
+        }
+
         current.references.push({
           collection,
           documentId: document._id as mongoose.Types.ObjectId,
           field: fieldSpec.name,
           originalValue,
+          ...(fieldSpec.publicIdField
+            ? {
+                publicIdField: fieldSpec.publicIdField,
+                originalPublicIdExists: Object.prototype.hasOwnProperty.call(
+                  document,
+                  fieldSpec.publicIdField,
+                ),
+                originalPublicIdValue,
+              }
+            : {}),
         });
         assets.set(parsed.publicId, current);
       }
@@ -403,12 +485,45 @@ const getRequiredJournalPath = (): string => {
 };
 
 const saveJournal = (journalPath: string, journal: MigrationJournal): void => {
-  const temporaryPath = `${journalPath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporaryPath, `${JSON.stringify(journal, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  fs.renameSync(temporaryPath, journalPath);
+  const temporaryPath = `${journalPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  let fileDescriptor: number | undefined;
+
+  try {
+    fileDescriptor = fs.openSync(temporaryPath, 'wx', 0o600);
+    fs.writeFileSync(fileDescriptor, `${JSON.stringify(journal, null, 2)}\n`, 'utf8');
+    fs.fsyncSync(fileDescriptor);
+    const completedFileDescriptor = fileDescriptor;
+    fileDescriptor = undefined;
+    fs.closeSync(completedFileDescriptor);
+    fs.renameSync(temporaryPath, journalPath);
+
+    // Windows does not allow opening a directory handle for fsync through
+    // Node.js. On POSIX, persist the rename in the parent directory as well.
+    if (process.platform !== 'win32') {
+      const directoryDescriptor = fs.openSync(path.dirname(journalPath), 'r');
+      try {
+        fs.fsyncSync(directoryDescriptor);
+      } finally {
+        fs.closeSync(directoryDescriptor);
+      }
+    }
+  } catch (error) {
+    if (fileDescriptor !== undefined) {
+      try {
+        fs.closeSync(fileDescriptor);
+      } catch {
+        // Preserve the original journal-write failure.
+      }
+    }
+    if (fs.existsSync(temporaryPath)) {
+      try {
+        fs.unlinkSync(temporaryPath);
+      } catch {
+        // A leftover random temporary file does not replace the journal.
+      }
+    }
+    throw error;
+  }
 };
 
 const readJournal = (journalPath: string, cloudName: string): MigrationJournal => {
@@ -462,7 +577,11 @@ const applyMigration = async (
   let skippedConflicts = 0;
 
   for (const asset of assets.values()) {
-    if (asset.conflictingPublicReferences > 0 || asset.formatConflict) {
+    if (
+      asset.conflictingPublicReferences > 0 ||
+      asset.formatConflict ||
+      asset.publicIdConflict
+    ) {
       skippedConflicts++;
       continue;
     }
@@ -527,11 +646,8 @@ const applyMigration = async (
 
     for (const reference of asset.references) {
       const result = await reference.collection.model.collection.updateOne(
-        {
-          _id: reference.documentId,
-          [reference.field]: reference.originalValue,
-        },
-        { $set: { [reference.field]: entry.targetPublicId } },
+        buildMigrationReferenceFilter(reference),
+        buildMigrationReferenceUpdate(reference, entry.targetPublicId),
       );
 
       if (result.matchedCount > 0) {
@@ -541,10 +657,21 @@ const applyMigration = async (
 
       const latest = await reference.collection.model.collection.findOne(
         { _id: reference.documentId },
-        { projection: { [reference.field]: 1 } },
+        {
+          projection: {
+            [reference.field]: 1,
+            ...(reference.publicIdField ? { [reference.publicIdField]: 1 } : {}),
+          },
+        },
       );
 
-      if (latest?.[reference.field] === entry.targetPublicId) continue;
+      if (
+        latest?.[reference.field] === entry.targetPublicId &&
+        (!reference.publicIdField ||
+          latest?.[reference.publicIdField] === entry.targetPublicId)
+      ) {
+        continue;
+      }
       throw new Error('A document changed during migration. Resume after review.');
     }
 
@@ -554,7 +681,10 @@ const applyMigration = async (
   }
 
   skippedConflicts = [...assets.values()].filter(
-    (asset) => asset.conflictingPublicReferences > 0 || asset.formatConflict,
+    (asset) =>
+      asset.conflictingPublicReferences > 0 ||
+      asset.formatConflict ||
+      asset.publicIdConflict,
   ).length;
 
   return { migratedAssets, updatedReferences, skippedConflicts };
@@ -668,6 +798,9 @@ const main = async (): Promise<void> => {
     const formatConflicts = [...assets.values()].filter(
       (asset) => asset.formatConflict,
     ).length;
+    const publicIdConflicts = [...assets.values()].filter(
+      (asset) => asset.publicIdConflict,
+    ).length;
 
     if (mode === '--dry-run') {
       process.stdout.write(
@@ -684,6 +817,7 @@ const main = async (): Promise<void> => {
             publicReferencesScanned,
             assetsAlsoUsedByPublicContent: conflicts,
             assetsWithMultipleFormats: formatConflicts,
+            assetsWithConflictingPublicIdReferences: publicIdConflicts,
             productionMigrationExecuted: false,
           },
           null,

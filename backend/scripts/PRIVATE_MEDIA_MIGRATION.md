@@ -7,7 +7,17 @@ testimonial, and member-feed images are left untouched.
 
 The dry run is read-only. It reports aggregate counts only and does not call
 Cloudinary's write API or print applicant data, record IDs, asset IDs, or media
-URLs.
+URLs. Its inventory is limited to known MongoDB media-reference fields. It does
+not enumerate Cloudinary assets, so unreferenced Cloudinary files require a
+separate read-only Cloudinary Console review and cannot be included in its
+counts.
+
+The apply journal is written to a unique temporary file, flushed before an
+atomic rename, and the parent directory is flushed on platforms that support
+directory synchronization through Node.js. The `0600` file mode is effective on
+POSIX. On Windows, the journal inherits the containing directory's ACL, and
+Node.js cannot flush the directory entry, so use a user-only directory and keep
+the verified backup and journal on the controlled machine until completion.
 
 ## Safe sequence
 
@@ -22,18 +32,21 @@ URLs.
    production database URI and Cloudinary cloud name configured. The dry run
    only reads MongoDB.
 4. Review the aggregate report. Any asset also referenced by public content,
-   any asset with conflicting formats, or any unrecognized Cloudinary URL is
+   any asset with conflicting formats, any mismatch between a receipt URL and
+   its companion `*PublicId` field, or any unrecognized Cloudinary URL is
    excluded from automatic migration and requires manual review.
 5. Get explicit approval for the production data migration. Store the journal
    at an absolute path outside the repository, then run `--apply` from the
    same controlled machine. The script renames each eligible asset to the
    authenticated delivery type with CDN invalidation, verifies its Cloudinary
    asset ID and delivery type, then changes only the matching media-reference
-   fields in MongoDB. It does not delete assets or modify application/payment
-   records beyond those references.
+   fields in MongoDB. Receipt URL and matching companion `*PublicId` fields are
+   changed together in one compare-and-set update. It does not delete assets or
+   modify application/payment records beyond those references.
 6. Re-run `--dry-run`, verify aggregate counts, log in as an administrator,
-   and open sample applicant images and transfer receipts. Check that an
-   unsigned old Cloudinary URL no longer serves the asset after invalidation.
+   and open sample applicant images and transfer receipts. Check that unsigned
+   old original and previously used transformed Cloudinary URLs no longer serve
+   each migrated asset after invalidation.
 7. Retain the journal and database backup securely until the migration and
    administrator review are complete. Do not commit the journal.
 
@@ -74,3 +87,46 @@ recovery only and re-apply the security migration after correcting the issue.
 
 Cloudinary CDN invalidation usually propagates in seconds to minutes, but
 previously cached copies outside Cloudinary may remain accessible longer.
+
+## Cloudinary Free-plan compatibility test
+
+The dummy-only compatibility runner exercises authenticated upload and signed
+download, an ordinary unsigned denial, link expiry, public delivery, the same
+Cloudinary rename-to-authenticated operation and invalidation used by the
+migration, old original and transformed URL checks, the reverse rename used by
+rollback, and deletion of only the assets created during that run. The rollback
+check exercises the Cloudinary reverse-rename operation without running the
+production rollback routine or changing MongoDB. The runner never connects to
+MongoDB or calls the production migration. The local image is a small
+solid-color PNG with no personal information.
+
+Before running it, compare the configured Cloudinary cloud name in the local
+backend environment, the Ajangbile Cloudinary Console, and Render's backend
+environment. Set `EXPECTED_CLOUDINARY_CLOUD_NAME` to that verified name. The
+runner refuses to upload unless the configured and expected names match and
+Cloudinary's read-only API reports the Free plan. Keep credentials in
+`backend/config.env` or another protected environment file. Never put them in
+the command line.
+
+Run from PowerShell on a machine that can reach Cloudinary:
+
+```powershell
+Set-Location "C:\Users\user\Desktop\Okanran-Ajangbile-master\backend"
+$env:CONFIG_ENV_PATH = (Resolve-Path .\config.env).Path
+$env:EXPECTED_CLOUDINARY_CLOUD_NAME = Read-Host 'Enter the cloud name verified in both Cloudinary Console and Render'
+$env:CLOUDINARY_TEST_APPROVAL = 'I_APPROVE_DUMMY_ASSET_TEST'
+try {
+  npm.cmd test
+  if ($LASTEXITCODE -ne 0) { throw "Backend tests failed" }
+  node.exe .\dist\scripts\testCloudinaryFreePlanSecurity.js --run
+  if ($LASTEXITCODE -ne 0) { throw "Compatibility test failed or is unverified" }
+} finally {
+  Remove-Item Env:\CONFIG_ENV_PATH, Env:\EXPECTED_CLOUDINARY_CLOUD_NAME, Env:\CLOUDINARY_TEST_APPROVAL -ErrorAction SilentlyContinue
+}
+```
+
+Do not proceed if the runner reports an account mismatch. If the read-only
+ping or usage check cannot complete, no upload is attempted. If connectivity
+fails later, the runner attempts cleanup and reports the random test folder if
+cleanup cannot be verified. Inspect only that folder and remove only assets
+created by that run after matching their immutable asset IDs.

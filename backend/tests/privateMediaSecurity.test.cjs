@@ -44,7 +44,10 @@ const {
   classifyLegacyMediaReference,
 } = require('../dist/scripts/auditLegacyPrivateMedia');
 const {
+  buildMigrationReferenceFilter,
+  buildMigrationReferenceUpdate,
   createLegacyPrivateTargetPublicId,
+  hasCompatibleCompanionPublicId,
   parseLegacyCloudinaryImageUrl,
 } = require('../dist/scripts/migrateLegacyPrivateMedia');
 
@@ -769,5 +772,64 @@ test('legacy Cloudinary migration parser isolates existing asset IDs and produce
       'ajangbile',
     ),
     undefined,
+  );
+});
+
+test('legacy receipt migration atomically updates matching URL and public ID references', () => {
+  const reference = {
+    documentId: 'local-test-document-id',
+    field: 'bankTransferReceipt',
+    originalValue:
+      'https://res.cloudinary.com/ajangbile/image/upload/v1720000012/membership/payment-receipts/receipt.png',
+    publicIdField: 'bankTransferReceiptPublicId',
+    originalPublicIdExists: true,
+    originalPublicIdValue: 'membership/payment-receipts/receipt',
+  };
+  const targetPublicId = `private-legacy/png/${'b'.repeat(64)}`;
+
+  assert.equal(
+    hasCompatibleCompanionPublicId(
+      reference.originalPublicIdValue,
+      'membership/payment-receipts/receipt',
+    ),
+    true,
+  );
+  assert.equal(
+    hasCompatibleCompanionPublicId(
+      'membership/payment-receipts/a-different-receipt',
+      'membership/payment-receipts/receipt',
+    ),
+    false,
+  );
+  assert.equal(hasCompatibleCompanionPublicId('', 'membership/payment-receipts/receipt'), true);
+  assert.equal(hasCompatibleCompanionPublicId(undefined, 'membership/payment-receipts/receipt'), true);
+  assert.equal(hasCompatibleCompanionPublicId(42, 'membership/payment-receipts/receipt'), false);
+
+  assert.deepEqual(buildMigrationReferenceFilter(reference), {
+    _id: 'local-test-document-id',
+    bankTransferReceipt: reference.originalValue,
+    bankTransferReceiptPublicId: reference.originalPublicIdValue,
+  });
+  assert.deepEqual(buildMigrationReferenceUpdate(reference, targetPublicId), {
+    $set: {
+      bankTransferReceipt: targetPublicId,
+      bankTransferReceiptPublicId: targetPublicId,
+    },
+  });
+
+  assert.deepEqual(
+    buildMigrationReferenceFilter({
+      documentId: reference.documentId,
+      field: reference.field,
+      originalValue: reference.originalValue,
+      publicIdField: reference.publicIdField,
+      originalPublicIdExists: false,
+      originalPublicIdValue: undefined,
+    }),
+    {
+      _id: reference.documentId,
+      bankTransferReceipt: reference.originalValue,
+      bankTransferReceiptPublicId: { $exists: false },
+    },
   );
 });
