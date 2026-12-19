@@ -4,6 +4,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import mongoose, { Model } from 'mongoose';
 import { v2 as cloudinary } from 'cloudinary';
+import { getCloudinaryErrorHttpStatus } from '../utils/safeCloudinaryDiagnostics';
 
 import MembershipApplication from '../models/membershipApplicationModel';
 import MemberSignupRequest from '../models/memberSignupRequest';
@@ -744,10 +745,8 @@ const readJournal = (journalPath: string, cloudName: string): MigrationJournal =
   return journal;
 };
 
-const isCloudinaryNotFound = (error: unknown): boolean => {
-  const candidate = error as { http_code?: number; statusCode?: number } | undefined;
-  return candidate?.http_code === 404 || candidate?.statusCode === 404;
-};
+export const isCloudinaryNotFound = (error: unknown): boolean =>
+  getCloudinaryErrorHttpStatus(error) === 404;
 
 const getCloudinaryAsset = async (
   publicId: string,

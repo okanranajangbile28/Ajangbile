@@ -49,6 +49,7 @@ const {
   buildConfidentialFolderMigrationCandidate,
   createLegacyPrivateTargetPublicId,
   hasCompatibleCompanionPublicId,
+  isCloudinaryNotFound,
   isConfidentialCloudinaryAsset,
   normalizeCloudinaryImageFormat,
   parseLegacyCloudinaryImageUrl,
@@ -809,6 +810,23 @@ test('confidential Cloudinary inventory recognizes only reserved private folders
   assert.equal(normalizeCloudinaryImageFormat('JPEG'), 'jpg');
   assert.equal(normalizeCloudinaryImageFormat('webp'), 'webp');
   assert.equal(normalizeCloudinaryImageFormat('svg'), undefined);
+});
+
+test('private media migration recognizes nested Cloudinary 404 responses as missing assets', () => {
+  assert.equal(
+    isCloudinaryNotFound({
+      error: {
+        http_code: 404,
+        message: 'Resource not found',
+      },
+    }),
+    true,
+  );
+  assert.equal(isCloudinaryNotFound({ response: { status: 404 } }), true);
+  assert.equal(
+    isCloudinaryNotFound({ error: { http_code: 403 } }),
+    false,
+  );
 });
 
 test('unreferenced confidential-folder assets become private migration candidates', () => {
