@@ -46,8 +46,11 @@ const {
 const {
   buildMigrationReferenceFilter,
   buildMigrationReferenceUpdate,
+  buildConfidentialFolderMigrationCandidate,
   createLegacyPrivateTargetPublicId,
   hasCompatibleCompanionPublicId,
+  isConfidentialCloudinaryAsset,
+  normalizeCloudinaryImageFormat,
   parseLegacyCloudinaryImageUrl,
 } = require('../dist/scripts/migrateLegacyPrivateMedia');
 
@@ -770,6 +773,85 @@ test('legacy Cloudinary migration parser isolates existing asset IDs and produce
     parseLegacyCloudinaryImageUrl(
       'https://res.cloudinary.com/ajangbile/image/upload/membership/passports/applicant-photo.jpg',
       'ajangbile',
+    ),
+    undefined,
+  );
+});
+
+test('confidential Cloudinary inventory recognizes only reserved private folders and IDs', () => {
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      asset_folder: 'membership/passports',
+      public_id: 'applicant-photo',
+    }),
+    true,
+  );
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      folder: 'member-signups',
+      public_id: 'legacy-photo',
+    }),
+    true,
+  );
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      public_id: 'private-membership-signatures-0123456789abcdef',
+    }),
+    true,
+  );
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      asset_folder: 'products',
+      public_id: 'products/heritage-book',
+    }),
+    false,
+  );
+  assert.equal(normalizeCloudinaryImageFormat('JPEG'), 'jpg');
+  assert.equal(normalizeCloudinaryImageFormat('webp'), 'webp');
+  assert.equal(normalizeCloudinaryImageFormat('svg'), undefined);
+});
+
+test('unreferenced confidential-folder assets become private migration candidates', () => {
+  const candidate = buildConfidentialFolderMigrationCandidate(
+    'ajangbile',
+    {
+      asset_folder: 'membership/passports',
+      public_id: 'membership/passports/legacy-photo',
+      format: 'jpg',
+      secure_url:
+        'https://res.cloudinary.com/ajangbile/image/upload/v1720000012/membership/passports/legacy-photo.jpg',
+    },
+    false,
+  );
+
+  assert.ok(candidate);
+  assert.equal(candidate.references.length, 0);
+  assert.equal(candidate.conflictingPublicReferences, 0);
+  assert.deepEqual(candidate.legacyPublicUrls, [
+    'https://res.cloudinary.com/ajangbile/image/upload/v1720000012/membership/passports/legacy-photo.jpg',
+  ]);
+  assert.match(candidate.targetPublicId, /^private-legacy\/jpg\/[a-f0-9]{64}$/);
+  assert.equal(
+    buildConfidentialFolderMigrationCandidate(
+      'ajangbile',
+      {
+        asset_folder: 'membership/passports',
+        public_id: 'membership/passports/shared-photo',
+        format: 'png',
+      },
+      true,
+    )?.conflictingPublicReferences,
+    1,
+  );
+  assert.equal(
+    buildConfidentialFolderMigrationCandidate(
+      'ajangbile',
+      {
+        asset_folder: 'products',
+        public_id: 'products/heritage-book',
+        format: 'jpg',
+      },
+      false,
     ),
     undefined,
   );

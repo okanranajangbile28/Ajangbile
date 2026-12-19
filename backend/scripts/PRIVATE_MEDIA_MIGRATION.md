@@ -1,16 +1,19 @@
 # Existing confidential Cloudinary media
 
-This migration applies only to legacy confidential references in membership
+This migration protects legacy confidential references in membership
 applications, member signups, Ogboni members, bank-transfer orders, and
-consultations. General account photos and public product, blog, announcement,
-testimonial, and member-feed images are left untouched.
+consultations. It also inventories public images in Cloudinary folders reserved
+for confidential uploads. Unreferenced assets in those folders are included
+unless the same asset is referenced by public content. General account photos
+and public product, blog, announcement, testimonial, and member-feed images are
+left untouched.
 
-The dry run is read-only. It reports aggregate counts only and does not call
+The dry run is read-only. It reads known MongoDB media-reference fields and
+uses Cloudinary's read-only Admin API to enumerate image, raw, and video assets
+in confidential folders. It reports aggregate counts only and does not call
 Cloudinary's write API or print applicant data, record IDs, asset IDs, or media
-URLs. Its inventory is limited to known MongoDB media-reference fields. It does
-not enumerate Cloudinary assets, so unreferenced Cloudinary files require a
-separate read-only Cloudinary Console review and cannot be included in its
-counts.
+URLs. A candidate also referenced by public content is excluded and reported
+for review. Unsupported file types or formats are reported for manual review.
 
 The apply journal is written to a unique temporary file, flushed before an
 atomic rename, and the parent directory is flushed on platforms that support
@@ -26,27 +29,34 @@ the verified backup and journal on the controlled machine until completion.
    `private-legacy/<format>/<sha256>` references and issue short-lived signed
    Cloudinary downloads to authorized administrators.
 2. Confirm admin login and verify the existing applicant and payment screens
-   before migrating assets.
+   before migrating assets. Confirm authorized document-download access using
+   the established admin flow.
 3. Take and verify a MongoDB backup. Keep Cloudinary asset backup/revision
    recovery available. Run the dry-run from a controlled machine with the
-   production database URI and Cloudinary cloud name configured. The dry run
-   only reads MongoDB.
+   production database URI, Cloudinary cloud name, API key, and API secret
+   configured. The dry run reads MongoDB and Cloudinary metadata only.
 4. Review the aggregate report. Any asset also referenced by public content,
    any asset with conflicting formats, any mismatch between a receipt URL and
-   its companion `*PublicId` field, or any unrecognized Cloudinary URL is
-   excluded from automatic migration and requires manual review.
+   its companion `*PublicId` field, any unsupported file, or any unrecognized
+   Cloudinary URL is excluded from automatic migration and requires manual
+   review. Confirm the report's eligible count equals the expected referenced
+   and unreferenced confidential image totals.
 5. Get explicit approval for the production data migration. Store the journal
    at an absolute path outside the repository, then run `--apply` from the
-   same controlled machine. The script renames each eligible asset to the
-   authenticated delivery type with CDN invalidation, verifies its Cloudinary
-   asset ID and delivery type, then changes only the matching media-reference
-   fields in MongoDB. Receipt URL and matching companion `*PublicId` fields are
-   changed together in one compare-and-set update. It does not delete assets or
-   modify application/payment records beyond those references.
+   same controlled machine. The script renames each eligible asset, including
+   unreferenced files in reserved confidential folders, to authenticated
+   delivery with CDN invalidation. It verifies the Cloudinary asset identity
+   and delivery type, then changes only matching media-reference fields in
+   MongoDB. Receipt URL and matching companion `*PublicId` fields are changed
+   together in one compare-and-set update. It does not delete assets or modify
+   application/payment records beyond those references. The journal retains
+   the source-to-target mapping and legacy URLs for private post-migration
+   verification.
 6. Re-run `--dry-run`, verify aggregate counts, log in as an administrator,
-   and open sample applicant images and transfer receipts. Check that unsigned
-   old original and previously used transformed Cloudinary URLs no longer serve
-   each migrated asset after invalidation.
+   and verify authorized signed retrieval. Check that unsigned old original and
+   recorded transformed Cloudinary URLs no longer serve each migrated asset
+   after invalidation. The public confidential-folder candidate count should be
+   zero. Do not display or export applicant media during verification.
 7. Retain the journal and database backup securely until the migration and
    administrator review are complete. Do not commit the journal.
 
@@ -72,18 +82,22 @@ Cloudinary credentials or the journal in Git.
 ## Rollback
 
 If admin access fails after migration, preserve the journal and stop further
-processing. Restore the affected Cloudinary assets and database references
-from the verified backups, or use the matching rollback command with the same
-approval environment variable and journal:
+processing. Keep Cloudinary delivery authenticated. Use the journal to repair
+MongoDB references to the existing authenticated target IDs, or re-key an
+asset with authenticated delivery while preserving its asset ID. Do not
+automatically restore public delivery. The `--rollback` command below changes
+assets back to public delivery and must not be used as an automatic recovery
+step. If public rollback is ever considered, it requires a separate, explicit
+decision after reviewing the exposure risk.
 
 ```powershell
 node .\dist\scripts\migrateLegacyPrivateMedia.js --rollback
 ```
 
-Rollback renames migrated assets back to the original public IDs and restores
-their confidential database fields to public Cloudinary URLs. This restores
-functionality while re-exposing those files, so treat rollback as an emergency
-recovery only and re-apply the security migration after correcting the issue.
+The rollback command renames migrated assets back to their original public
+IDs and restores confidential database fields to public Cloudinary URLs. It is
+included only for a separately approved emergency decision. Prefer repairing
+references while keeping the assets authenticated.
 
 Cloudinary CDN invalidation usually propagates in seconds to minutes, but
 previously cached copies outside Cloudinary may remain accessible longer.

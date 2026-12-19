@@ -33,6 +33,60 @@ const allowedFormats = new Set([
   'webp',
 ]);
 
+const confidentialAssetFolderPrefixes = [
+  'bank-transfer-receipts',
+  'consultation-receipts',
+  'member-signups',
+  'membership/application-fee-receipts',
+  'membership/payment-receipts',
+  'membership/passports',
+  'membership/signatures',
+  'ogboni-members',
+  'private-legacy',
+];
+
+const confidentialAssetPublicIdPrefixes = [
+  'private-bank-transfer-receipts-',
+  'private-consultation-receipts-',
+  'private-member-signups-',
+  'private-membership-application-fee-receipts-',
+  'private-membership-payment-receipts-',
+  'private-membership-passports-',
+  'private-membership-signatures-',
+  'private-ogboni-members-',
+];
+
+export const normalizeCloudinaryImageFormat = (
+  value: unknown,
+): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.toLowerCase() === 'jpeg' ? 'jpg' : value.toLowerCase();
+  return allowedFormats.has(normalized) ? normalized : undefined;
+};
+
+export const isConfidentialCloudinaryAsset = (value: unknown): boolean => {
+  if (!value || typeof value !== 'object') return false;
+  const asset = value as {
+    asset_folder?: unknown;
+    folder?: unknown;
+    public_id?: unknown;
+  };
+  const paths = [asset.asset_folder, asset.folder, asset.public_id]
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.replace(/^\/+|\/+$/g, '').toLowerCase());
+  const publicId =
+    typeof asset.public_id === 'string' ? asset.public_id.toLowerCase() : '';
+
+  return (
+    confidentialAssetPublicIdPrefixes.some((prefix) =>
+      publicId.startsWith(prefix),
+    ) ||
+    confidentialAssetFolderPrefixes.some((prefix) =>
+      paths.some((item) => item === prefix || item.startsWith(`${prefix}/`)),
+    )
+  );
+};
+
 export interface ParsedLegacyCloudinaryAsset {
   cloudName: string;
   publicId: string;
@@ -182,10 +236,61 @@ interface MigrationReference {
 interface MigrationAsset extends ParsedLegacyCloudinaryAsset {
   targetPublicId: string;
   references: MigrationReference[];
+  legacyPublicUrls: string[];
   conflictingPublicReferences: number;
   formatConflict: boolean;
   publicIdConflict: boolean;
 }
+
+export const buildConfidentialFolderMigrationCandidate = (
+  cloudName: string,
+  value: unknown,
+  alsoUsedByPublicContent: boolean,
+): MigrationAsset | undefined => {
+  if (!isConfidentialCloudinaryAsset(value) || !value || typeof value !== 'object') {
+    return undefined;
+  }
+
+  const asset = value as {
+    public_id?: unknown;
+    format?: unknown;
+    secure_url?: unknown;
+  };
+  const publicId = asset.public_id;
+  const format = normalizeCloudinaryImageFormat(asset.format);
+
+  if (
+    typeof publicId !== 'string' ||
+    !publicId ||
+    publicId.length > 512 ||
+    publicId.includes('..') ||
+    !/^[A-Za-z0-9_./-]+$/.test(publicId) ||
+    !format
+  ) {
+    return undefined;
+  }
+
+  const legacyPublicUrl =
+    typeof asset.secure_url === 'string'
+      ? asset.secure_url
+      : `https://res.cloudinary.com/${cloudName}/image/upload/${publicId}.${format}`;
+
+  return {
+    cloudName,
+    publicId,
+    format,
+    targetPublicId: createLegacyPrivateTargetPublicId(
+      cloudName,
+      publicId,
+      format,
+    ),
+    references: [],
+    legacyPublicUrls: [legacyPublicUrl],
+    conflictingPublicReferences: alsoUsedByPublicContent ? 1 : 0,
+    formatConflict: false,
+    publicIdConflict: false,
+  };
+};
 
 export const buildMigrationReferenceFilter = (
   reference: Pick<
@@ -287,8 +392,14 @@ const collectConfidentialReferences = async (
   unsupportedReferences: number;
   alreadyProtectedReferences: number;
   publicReferencesScanned: number;
+  confidentialFolderPublicImageAssets: number;
+  unreferencedConfidentialAssets: number;
+  unreferencedAssetsAlsoUsedByPublicContent: number;
+  unsupportedConfidentialFolderAssets: number;
+  alreadyProtectedConfidentialAssets: number;
 }> => {
   const assets = new Map<string, MigrationAsset>();
+  const publicReferenceIds = new Set<string>();
   let unsupportedReferences = 0;
   let alreadyProtectedReferences = 0;
 
@@ -338,6 +449,7 @@ const collectConfidentialReferences = async (
             parsed.format,
           ),
           references: [],
+          legacyPublicUrls: [],
           conflictingPublicReferences: 0,
           formatConflict: false,
           publicIdConflict: false,
@@ -375,6 +487,9 @@ const collectConfidentialReferences = async (
               }
             : {}),
         });
+        if (!current.legacyPublicUrls.includes(originalValue)) {
+          current.legacyPublicUrls.push(originalValue);
+        }
         assets.set(parsed.publicId, current);
       }
     }
@@ -408,6 +523,7 @@ const collectConfidentialReferences = async (
             }
 
             publicReferencesScanned++;
+            publicReferenceIds.add(parsed.publicId);
             const confidentialAsset = assets.get(parsed.publicId);
             if (confidentialAsset) {
               confidentialAsset.conflictingPublicReferences++;
@@ -418,11 +534,97 @@ const collectConfidentialReferences = async (
     }
   }
 
+  let confidentialFolderPublicImageAssets = 0;
+  let unsupportedConfidentialFolderAssets = 0;
+  let alreadyProtectedConfidentialAssets = 0;
+
+  for (const resourceType of ['image', 'raw', 'video'] as const) {
+    const deliveryTypes =
+      resourceType === 'image'
+        ? (['upload', 'authenticated', 'private'] as const)
+        : (['upload'] as const);
+
+    for (const deliveryType of deliveryTypes) {
+      let nextCursor: string | undefined;
+      let pages = 0;
+
+      do {
+        const page = await cloudinary.api.resources({
+          resource_type: resourceType,
+          type: deliveryType,
+          max_results: 500,
+          ...(nextCursor ? { next_cursor: nextCursor } : {}),
+        });
+        pages++;
+        if (pages > 200) {
+          throw new Error('Cloudinary confidential media inventory exceeded its pagination limit.');
+        }
+
+        for (const cloudinaryAsset of page.resources ?? []) {
+          if (!isConfidentialCloudinaryAsset(cloudinaryAsset)) continue;
+
+          if (deliveryType !== 'upload') {
+            alreadyProtectedConfidentialAssets++;
+            continue;
+          }
+
+          if (resourceType !== 'image') {
+            unsupportedConfidentialFolderAssets++;
+            continue;
+          }
+
+          confidentialFolderPublicImageAssets++;
+          const candidate = buildConfidentialFolderMigrationCandidate(
+            cloudName,
+            cloudinaryAsset,
+            publicReferenceIds.has(cloudinaryAsset.public_id),
+          );
+
+          if (!candidate) {
+            unsupportedConfidentialFolderAssets++;
+            continue;
+          }
+
+          const current = assets.get(candidate.publicId);
+          if (current) {
+            if (current.format !== candidate.format) {
+              current.formatConflict = true;
+              unsupportedReferences++;
+            }
+            for (const legacyPublicUrl of candidate.legacyPublicUrls) {
+              if (!current.legacyPublicUrls.includes(legacyPublicUrl)) {
+                current.legacyPublicUrls.push(legacyPublicUrl);
+              }
+            }
+            continue;
+          }
+
+          assets.set(candidate.publicId, candidate);
+        }
+
+        nextCursor = page.next_cursor || undefined;
+      } while (nextCursor);
+    }
+  }
+
+  const unreferencedAssets = [...assets.values()].filter(
+    (asset) => asset.references.length === 0,
+  );
+
   return {
     assets,
     unsupportedReferences,
     alreadyProtectedReferences,
     publicReferencesScanned,
+    confidentialFolderPublicImageAssets,
+    unreferencedConfidentialAssets: unreferencedAssets.filter(
+      (asset) => asset.conflictingPublicReferences === 0,
+    ).length,
+    unreferencedAssetsAlsoUsedByPublicContent: unreferencedAssets.filter(
+      (asset) => asset.conflictingPublicReferences > 0,
+    ).length,
+    unsupportedConfidentialFolderAssets,
+    alreadyProtectedConfidentialAssets,
   };
 };
 
@@ -431,6 +633,9 @@ interface MigrationJournalEntry {
   targetPublicId: string;
   format: string;
   assetId?: string;
+  referenceCount?: number;
+  unreferencedCandidate?: boolean;
+  originalPublicUrls?: string[];
   status: 'planned' | 'cloudinary-protected' | 'complete' | 'rolled-back';
 }
 
@@ -582,6 +787,16 @@ const applyMigration = async (
       asset.formatConflict ||
       asset.publicIdConflict
     ) {
+      const pendingEntry = journal.entries.find(
+        (item) => item.sourcePublicId === asset.publicId,
+      );
+      if (
+        pendingEntry &&
+        (pendingEntry.status === 'planned' ||
+          pendingEntry.status === 'cloudinary-protected')
+      ) {
+        throw new Error('A journaled asset now conflicts with public content. Stop for review.');
+      }
       skippedConflicts++;
       continue;
     }
@@ -595,6 +810,9 @@ const applyMigration = async (
         sourcePublicId: asset.publicId,
         targetPublicId: asset.targetPublicId,
         format: asset.format,
+        referenceCount: asset.references.length,
+        unreferencedCandidate: asset.references.length === 0,
+        originalPublicUrls: [...new Set(asset.legacyPublicUrls)],
         status: 'planned',
       };
       journal.entries.push(entry);
@@ -607,6 +825,12 @@ const applyMigration = async (
     ) {
       throw new Error('Migration journal contains an inconsistent asset mapping.');
     }
+
+    entry.referenceCount = asset.references.length;
+    entry.unreferencedCandidate = asset.references.length === 0;
+    entry.originalPublicUrls = [
+      ...new Set([...(entry.originalPublicUrls ?? []), ...asset.legacyPublicUrls]),
+    ];
 
     let targetAsset = await getCloudinaryAsset(entry.targetPublicId, 'authenticated');
     let sourceAsset = await getCloudinaryAsset(entry.sourcePublicId, 'upload');
@@ -675,6 +899,42 @@ const applyMigration = async (
       throw new Error('A document changed during migration. Resume after review.');
     }
 
+    entry.status = 'complete';
+    migratedAssets++;
+    saveJournal(journalPath, journal);
+  }
+
+  for (const entry of journal.entries) {
+    if (
+      (entry.status !== 'planned' && entry.status !== 'cloudinary-protected') ||
+      assets.has(entry.sourcePublicId)
+    ) {
+      continue;
+    }
+
+    const sourceAsset = await getCloudinaryAsset(entry.sourcePublicId, 'upload');
+    const targetAsset = await getCloudinaryAsset(
+      entry.targetPublicId,
+      'authenticated',
+    );
+
+    if (sourceAsset && targetAsset) {
+      throw new Error('Both source and target assets exist for a pending journal entry. Stop for review.');
+    }
+
+    if (sourceAsset && !targetAsset) {
+      throw new Error('A pending journal source is public but absent from the current inventory. Stop for review.');
+    }
+
+    if (!sourceAsset && !targetAsset) {
+      throw new Error('Neither source nor target asset exists for a pending journal entry. Stop for review.');
+    }
+
+    if (entry.assetId && targetAsset!.asset_id !== entry.assetId) {
+      throw new Error('Cloudinary asset identity changed during migration.');
+    }
+
+    entry.assetId = targetAsset!.asset_id;
     entry.status = 'complete';
     migratedAssets++;
     saveJournal(journalPath, journal);
@@ -773,7 +1033,7 @@ const main = async (): Promise<void> => {
 
   const journalPath = mode === '--dry-run' ? undefined : getRequiredJournalPath();
 
-  if (mode !== '--dry-run') configureCloudinary();
+  configureCloudinary();
 
   await mongoose.connect(getDatabaseUri(), { serverSelectionTimeoutMS: 10_000 });
 
@@ -791,6 +1051,11 @@ const main = async (): Promise<void> => {
       unsupportedReferences,
       alreadyProtectedReferences,
       publicReferencesScanned,
+      confidentialFolderPublicImageAssets,
+      unreferencedConfidentialAssets,
+      unreferencedAssetsAlsoUsedByPublicContent,
+      unsupportedConfidentialFolderAssets,
+      alreadyProtectedConfidentialAssets,
     } = await collectConfidentialReferences(cloudName);
     const conflicts = [...assets.values()].filter(
       (asset) => asset.conflictingPublicReferences > 0,
@@ -801,6 +1066,12 @@ const main = async (): Promise<void> => {
     const publicIdConflicts = [...assets.values()].filter(
       (asset) => asset.publicIdConflict,
     ).length;
+    const eligibleAssetsForMigration = [...assets.values()].filter(
+      (asset) =>
+        asset.conflictingPublicReferences === 0 &&
+        !asset.formatConflict &&
+        !asset.publicIdConflict,
+    ).length;
 
     if (mode === '--dry-run') {
       process.stdout.write(
@@ -808,10 +1079,16 @@ const main = async (): Promise<void> => {
           {
             mode: 'dry-run',
             uniqueLegacyAssets: assets.size,
+            eligibleAssetsForMigration,
+            confidentialFolderPublicImageAssets,
             confidentialReferences: [...assets.values()].reduce(
               (sum, asset) => sum + asset.references.length,
               0,
             ),
+            unreferencedConfidentialAssets,
+            unreferencedAssetsAlsoUsedByPublicContent,
+            unsupportedConfidentialFolderAssets,
+            alreadyProtectedConfidentialAssets,
             unsupportedReferences,
             alreadyProtectedReferences,
             publicReferencesScanned,
