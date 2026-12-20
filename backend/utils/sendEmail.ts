@@ -1,7 +1,18 @@
+import { logSafeError, logSafeEvent } from './safeLog';
 import { Resend } from 'resend';
 import Pricing from '../models/pricingModel';
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+let resendClient: Resend | undefined;
+
+const getResendClient = (): Resend => {
+  if (resendClient) return resendClient;
+
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) throw new Error('Email service is not configured.');
+
+  resendClient = new Resend(apiKey);
+  return resendClient;
+};
 
 const CREST_URL = 'https://www.ajangbileheritage.com/images/crest.png';
 
@@ -28,9 +39,9 @@ const getCurrentPricing = async () => {
 
 export const sendApprovalEmail = async (email: string, fullName: string) => {
   try {
-    console.log('📧 Sending approval email to:', email);
+    logSafeEvent('sendEmail.approval_email_delivery_started');
 
-    const { data, error } = await resend.emails.send({
+    const { data, error } = await getResendClient().emails.send({
       from: 'Iledi Ajangbile <admin@ajangbileheritage.com>',
       to: email,
       subject: 'Ogboni Account Approved',
@@ -219,7 +230,7 @@ Iledi Ajangbile
 
     return data;
   } catch (err) {
-    console.error(err);
+    logSafeError('sendEmail.delivery_failed', err);
     throw err;
   }
 };
@@ -248,7 +259,7 @@ export const sendMembershipApprovalEmail = async ({
     const standardPrice = pricing.standardInitiation;
     const premiumPrice = pricing.premiumInitiation;
 
-    const { data, error } = await resend.emails.send({
+    const { data, error } = await getResendClient().emails.send({
       from: 'Iledi Ajangbile <admin@ajangbileheritage.com>',
       to: email,
       subject: 'Your Membership Application Has Been Approved',
@@ -741,7 +752,7 @@ Iledi Ajangbile
 
     return data;
   } catch (err) {
-    console.error(err);
+    logSafeError('sendEmail.delivery_failed', err);
     throw err;
   }
 };
@@ -758,7 +769,7 @@ export const sendPasswordResetEmail = async (
   try {
     const resetURL = `https://www.ajangbileheritage.com/ogboni-reset-password/${token}`;
 
-    const { data, error } = await resend.emails.send({
+    const { data, error } = await getResendClient().emails.send({
       from: 'Iledi Ajangbile <admin@ajangbileheritage.com>',
       to: email,
       subject: 'Reset Your Password',
@@ -972,7 +983,7 @@ Iledi Ajangbile
 
     return data;
   } catch (err) {
-    console.error(err);
+    logSafeError('sendEmail.delivery_failed', err);
     throw err;
   }
 };
@@ -1036,7 +1047,7 @@ export const sendOrderReceiptEmail = async ({
       )
       .join('');
 
-    const { data, error } = await resend.emails.send({
+    const { data, error } = await getResendClient().emails.send({
       from: 'Iledi Ajangbile <admin@ajangbileheritage.com>',
 
       to: email,
@@ -1335,16 +1346,11 @@ export const sendOrderReceiptEmail = async ({
       throw error;
     }
 
-    console.log('======================================');
-    console.log('📧 ORDER RECEIPT EMAIL SENT');
-    console.log(`Customer: ${email}`);
-    console.log(`Order ID: ${orderId}`);
-    console.log('======================================');
+    logSafeEvent('sendEmail.order_receipt_sent');
 
     return data;
   } catch (err) {
-    console.error('❌ Failed to send order receipt email:');
-    console.error(err);
+    logSafeError('sendEmail.order_receipt_delivery_failed', err);
 
     throw err;
   }
@@ -1407,7 +1413,7 @@ export const sendInitiationPaymentReceiptEmail = async ({
     timeZone: 'Africa/Lagos',
   }).format(paymentDate);
 
-  const { data, error } = await resend.emails.send(
+  const { data, error } = await getResendClient().emails.send(
     {
       from: 'Iledi Ajangbile <admin@ajangbileheritage.com>',
       to: email,
@@ -1477,7 +1483,7 @@ export const sendContactFormEmail = async ({
       timeZone: 'Africa/Lagos',
     });
 
-    const { data, error } = await resend.emails.send({
+    const { data, error } = await getResendClient().emails.send({
       from: 'Ajangbile Heritage <admin@ajangbileheritage.com>',
       to: 'ajangbileheritage007@gmail.com',
       replyTo: email,
@@ -1721,16 +1727,11 @@ ${message}
       throw error;
     }
 
-    console.log('======================================');
-    console.log('📧 CONTACT FORM EMAIL SENT');
-    console.log(`From: ${email}`);
-    console.log(`To: ajangbileheritage007@gmail.com`);
-    console.log('======================================');
+    logSafeEvent('sendEmail.contact_form_email_sent');
 
     return data;
   } catch (err) {
-    console.error('❌ Failed to send contact form email:');
-    console.error(err);
+    logSafeError('sendEmail.contact_form_email_delivery_failed', err);
 
     throw err;
   }

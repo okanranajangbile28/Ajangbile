@@ -5,6 +5,7 @@ process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'local_member_privacy_test_secret_which_is_long_enough';
 process.env.SESSION_SECRET = 'local_member_privacy_session_secret_only';
 process.env.JWT_EXPIRES_IN = '1h';
+process.env.JWT_COOKIE_EXPIRES_IN = '30';
 process.env.RESEND_API_KEY = 're_test_local_member_privacy_suite_only';
 
 const jwt = require('jsonwebtoken');
@@ -63,6 +64,11 @@ const get = (path, token) =>
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
 
+const getWithCookie = (path, cookieName, token) =>
+  fetch(`${origin}${path}`, {
+    headers: { Cookie: `${cookieName}=${token}` },
+  });
+
 const request = (method, path, token) =>
   fetch(`${origin}${path}`, {
     method,
@@ -101,6 +107,7 @@ test('membership registration creates a pending account without issuing a sessio
 
   const response = {
     statusCode: 0,
+    headers: {},
     body: undefined,
     status(code) {
       this.statusCode = code;
@@ -208,6 +215,10 @@ test('approved-member login omits private account fields and disables response c
       this.headers[name] = value;
       return this;
     },
+    cookie(name, value, options) {
+      this.cookieData = { name, value, options };
+      return this;
+    },
     json(body) {
       this.body = body;
       return this;
@@ -232,6 +243,9 @@ test('approved-member login omits private account fields and disables response c
     assert.equal(response.body.user.reason, undefined);
     assert.equal(response.body.user.passwordChangedAt, undefined);
     assert.equal(typeof response.body.token, 'string');
+    assert.equal(response.cookieData.name, 'ogboni_jwt');
+    assert.equal(response.cookieData.options.httpOnly, true);
+    assert.equal(response.cookieData.options.sameSite, 'lax');
   } finally {
     OgboniMember.findOne = originalFindOne;
   }
@@ -299,6 +313,58 @@ test('pending and rejected membership tokens cannot read member resources', asyn
       assert.equal(response.status, 403);
     },
   );
+});
+
+test('expired Ogboni tokens are rejected and approved members can use the HttpOnly session cookie', async () => {
+  const expiredToken = jwt.sign(
+    { id: memberId, type: 'ogboni-member' },
+    process.env.JWT_SECRET,
+    { algorithm: 'HS256', expiresIn: -1 },
+  );
+
+  const expiredResponse = await get('/api/ogboni/session', expiredToken);
+  assert.equal(expiredResponse.status, 401);
+
+  await withMemberLookup(makeMember(), async () => {
+    const cookieToken = tokenFor();
+    const cookieResponse = await getWithCookie(
+      '/api/ogboni/session',
+      'ogboni_jwt',
+      cookieToken,
+    );
+    const cookieData = await cookieResponse.json();
+
+    assert.equal(cookieResponse.status, 200);
+    assert.equal(cookieData.member.approved, true);
+
+    const placeholderBearerResponse = await fetch(`${origin}/api/ogboni/session`, {
+      headers: {
+        Authorization: 'Bearer null',
+        Cookie: `ogboni_jwt=${cookieToken}`,
+      },
+    });
+    assert.equal(placeholderBearerResponse.status, 200);
+  });
+});
+
+test('cookie-authenticated writes require an allowed browser Origin and Ogboni logout clears the cookie', async () => {
+  const memberToken = tokenFor();
+  const rejectedWrite = await fetch(`${origin}/api/ogboni/posts/64b000000000000000000041/like`, {
+    method: 'POST',
+    headers: { Cookie: `ogboni_jwt=${memberToken}` },
+  });
+  assert.equal(rejectedWrite.status, 403);
+
+  const logoutResponse = await fetch(`${origin}/api/ogboni/logout`, {
+    method: 'POST',
+    headers: {
+      Origin: 'https://ajangbileheritage.com',
+      Cookie: `ogboni_jwt=${memberToken}`,
+    },
+  });
+  assert.equal(logoutResponse.status, 200);
+  assert.match(logoutResponse.headers.get('set-cookie') || '', /ogboni_jwt=/);
+  assert.match(logoutResponse.headers.get('set-cookie') || '', /Expires=/i);
 });
 
 test('an approved member receives only their verified profile fields and private learning content', async () => {

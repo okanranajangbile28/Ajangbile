@@ -1,3 +1,4 @@
+import { logSafeError, logSafeEvent } from '../utils/safeLog';
 import Stripe from 'stripe';
 import { Request, Response } from 'express';
 
@@ -194,8 +195,7 @@ export const initializeConsultationPayment = async (
       stripeSessionId: session.id,
     });
 
-    console.log('✅ Consultation request created:', session.id);
-    console.log(`💰 Consultation amount: $${amountUSD.toFixed(2)}`);
+    logSafeEvent("consultationPaymentController.consultation_request_created");
 
     // ==================================================
     // REDIRECT CUSTOMER TO STRIPE
@@ -203,16 +203,11 @@ export const initializeConsultationPayment = async (
 
     res.redirect(session.url);
   } catch (error: unknown) {
-    console.error('❌ Stripe consultation payment error:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to initialize consultation payment.';
+    logSafeError("consultationPaymentController.stripe_consultation_payment_error", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to initialize consultation payment. Please try again later.',
     });
   }
 };
@@ -336,16 +331,11 @@ export const verifyConsultationPayment = async (
       whatsappUrl,
     });
   } catch (error: unknown) {
-    console.error('❌ Consultation payment verification error:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to verify consultation payment.';
+    logSafeError("consultationPaymentController.consultation_payment_verification_error", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to verify consultation payment. Please try again later.',
     });
   }
 };
@@ -411,7 +401,7 @@ export const processCompletedConsultationCheckout = async (
       { stripeSessionId: session.id },
       { $set: paidDetails },
       {
-        new: true,
+        returnDocument: 'after',
         upsert: true,
         runValidators: true,
         setDefaultsOnInsert: true,
@@ -433,7 +423,7 @@ export const processCompletedConsultationCheckout = async (
     const updated = await Consultation.findOneAndUpdate(
       { stripeSessionId: session.id },
       { $set: paidDetails },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     );
 
     if (!updated) {
@@ -517,12 +507,8 @@ export const bankTransferConsultation = async (
       bankTransferReceiptPublicId: receipt,
     });
 
-    console.log(
-      '🏦 Bank transfer consultation created:',
-      consultationRecord._id,
-    );
+    logSafeEvent("consultationPaymentController.bank_transfer_consultation_created");
 
-    console.log(`💰 Consultation amount: $${amount.toFixed(2)}`);
 
     // ==================================================
     // WHATSAPP MESSAGE
@@ -570,16 +556,11 @@ export const bankTransferConsultation = async (
       whatsappUrl,
     });
   } catch (error: unknown) {
-    console.error('❌ Bank transfer consultation error:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to process bank transfer request.';
+    logSafeError("consultationPaymentController.bank_transfer_consultation_error", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to process bank transfer request. Please try again later.',
     });
   }
 };
@@ -606,7 +587,7 @@ export const getPendingConsultationTransfers = async (
       consultations,
     });
   } catch (error: unknown) {
-    console.error('❌ Get pending consultation transfers error:', error);
+    logSafeError("consultationPaymentController.get_pending_consultation_transfers_error", error);
 
     res.status(500).json({
       success: false,
@@ -667,7 +648,7 @@ export const verifyConsultationBankTransfer = async (
 
     await consultation.save();
 
-    console.log('✅ Consultation bank transfer verified:', consultation._id);
+    logSafeEvent("consultationPaymentController.consultation_bank_transfer_verified");
 
     res.status(200).json({
       success: true,
@@ -675,7 +656,7 @@ export const verifyConsultationBankTransfer = async (
       consultation,
     });
   } catch (error: unknown) {
-    console.error('❌ Verify consultation transfer error:', error);
+    logSafeError("consultationPaymentController.verify_consultation_transfer_error", error);
 
     res.status(500).json({
       success: false,
@@ -734,7 +715,7 @@ export const rejectConsultationBankTransfer = async (
 
     await consultation.save();
 
-    console.log('❌ Consultation bank transfer rejected:', consultation._id);
+    logSafeEvent("consultationPaymentController.consultation_bank_transfer_rejected");
 
     res.status(200).json({
       success: true,
@@ -742,7 +723,7 @@ export const rejectConsultationBankTransfer = async (
       consultation,
     });
   } catch (error: unknown) {
-    console.error('❌ Reject consultation transfer error:', error);
+    logSafeError("consultationPaymentController.reject_consultation_transfer_error", error);
 
     res.status(500).json({
       success: false,

@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 
@@ -20,15 +21,11 @@ const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const getAuthConfig = () => {
-  const token = localStorage.getItem("token");
 
-  if (!token) {
-    throw new Error("Please log in as an administrator.");
-  }
 
   return {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...getBearerAuthHeaders("token"),
     },
   };
 };

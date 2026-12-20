@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 
@@ -33,15 +34,11 @@ const CATEGORIES = [
 ];
 
 const getAuthConfig = () => {
-  const token = localStorage.getItem("token");
 
-  if (!token) {
-    throw new Error("Please log in to your administrator account again.");
-  }
 
   return {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...getBearerAuthHeaders("token"),
     },
   };
 };

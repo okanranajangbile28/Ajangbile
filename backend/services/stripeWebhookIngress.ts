@@ -1,3 +1,4 @@
+import { logSafeError } from '../utils/safeLog';
 import { Request, Response } from 'express';
 import Stripe from 'stripe';
 import StripeWebhookEvent from '../models/stripeWebhookEventModel';
@@ -65,7 +66,6 @@ export const receiveStripeWebhook = async (
   const webhookSecret = process.env[webhookSecretName];
 
   if (!webhookSecret) {
-    console.error(`[StripeWebhook] Missing configuration: ${webhookSecretName}`);
     res.status(500).json({
       success: false,
       message: 'Stripe webhook secret is not configured.',
@@ -143,11 +143,10 @@ export const receiveStripeWebhook = async (
           return;
         }
       } catch (retryError: unknown) {
-        console.error('[StripeWebhook] Failed to requeue durable event.', {
-          eventId: event.id,
-          errorName:
-            retryError instanceof Error ? retryError.name : 'UnknownError',
-        });
+        logSafeError(
+          'stripeWebhookIngress.requeue_durable_event_failed',
+          retryError,
+        );
         res.status(500).json({
           success: false,
           message: 'Stripe event could not be durably requeued.',
@@ -163,11 +162,7 @@ export const receiveStripeWebhook = async (
       return;
     }
 
-    console.error('[StripeWebhook] Durable event acceptance failed.', {
-      eventId: event.id,
-      eventType: event.type,
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    });
+    logSafeError("stripeWebhookIngress.stripewebhook_durable_event_acceptance_failed", error);
     res.status(500).json({
       success: false,
       message: 'Stripe event could not be durably accepted.',

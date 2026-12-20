@@ -6,6 +6,8 @@ import { Model, model, models, Query, Schema } from 'mongoose';
 
 import { IUser, IUserMethods } from '../types';
 
+type UserModel = Model<IUser, {}, IUserMethods>;
+
 // ======================================================
 // REMOVE SENSITIVE FIELDS FROM SERIALIZED USER DATA
 // ======================================================
@@ -24,7 +26,7 @@ const removeSensitiveFields = (_doc: unknown, ret: Record<string, any>) => {
 // USER SCHEMA
 // ======================================================
 
-const userSchema = new Schema<IUser, Model<IUser>, IUserMethods>(
+const userSchema = new Schema<IUser, UserModel, IUserMethods>(
   {
     firstname: {
       type: String,
@@ -140,7 +142,7 @@ const userSchema = new Schema<IUser, Model<IUser>, IUserMethods>(
       select: false,
 
       validate: {
-        validator: function (this: IUser, value: string) {
+        validator: function (this: any, value: string) {
           return Buffer.byteLength(value, 'utf8') <= 72;
         },
 
@@ -154,14 +156,14 @@ const userSchema = new Schema<IUser, Model<IUser>, IUserMethods>(
       select: false,
 
       required: [
-        function (this: IUser) {
+        function (this: any) {
           return this.isNew || this.isModified('password');
         },
         'Please confirm your password',
       ],
 
       validate: {
-        validator: function (this: IUser, value: string) {
+        validator: function (this: any, value: string) {
           return value === this.password;
         },
 
@@ -206,7 +208,7 @@ const userSchema = new Schema<IUser, Model<IUser>, IUserMethods>(
 // HASH PASSWORD BEFORE SAVING
 // ======================================================
 
-userSchema.pre('save', async function () {
+userSchema.pre('save', async function (this: IUser) {
   if (!this.isModified('password')) {
     return;
   }
@@ -224,28 +226,24 @@ userSchema.pre('save', async function () {
 // RECORD PASSWORD CHANGE
 // ======================================================
 
-userSchema.pre<IUser>('save', function (next) {
+userSchema.pre<IUser>('save', function (this: IUser) {
   if (!this.isModified('password') || this.isNew) {
-    return next();
+    return;
   }
 
   this.passwordChangedAt = new Date(Date.now() - 1000);
-
-  next();
 });
 
 // ======================================================
 // EXCLUDE INACTIVE USERS
 // ======================================================
 
-userSchema.pre<Query<any, IUser>>(/^find/, function (next) {
+userSchema.pre<Query<any, IUser>>(/^find/, function (this: Query<any, IUser>) {
   this.find({
     active: {
       $ne: false,
     },
   });
-
-  next();
 });
 
 // ======================================================
@@ -270,7 +268,10 @@ userSchema.methods.correctPassword = async function (
 // CHECK WHETHER PASSWORD CHANGED AFTER JWT ISSUE
 // ======================================================
 
-userSchema.methods.changedPasswordAfter = function (JWTTimestamp: number) {
+userSchema.methods.changedPasswordAfter = function (
+  this: IUser,
+  JWTTimestamp: number,
+) {
   if (this.passwordChangedAt) {
     const changedTimestamp = Math.floor(
       this.passwordChangedAt.getTime() / 1000,
@@ -286,7 +287,7 @@ userSchema.methods.changedPasswordAfter = function (JWTTimestamp: number) {
 // GENERATE SECURE PASSWORD RESET TOKEN
 // ======================================================
 
-userSchema.methods.createPasswordResetToken = function () {
+userSchema.methods.createPasswordResetToken = function (this: IUser) {
   const resetToken = crypto.randomBytes(32).toString('hex');
 
   this.passwordResetToken = crypto
@@ -304,7 +305,8 @@ userSchema.methods.createPasswordResetToken = function () {
 // EXPORT MODEL
 // ======================================================
 
-const User: Model<IUser, {}, IUserMethods> =
-  models.User || model<IUser>('User', userSchema);
+const User: UserModel =
+  (models.User as unknown as UserModel | undefined) ??
+  (model('User', userSchema as unknown as Schema) as unknown as UserModel);
 
 export default User;

@@ -1,3 +1,4 @@
+import { logSafeError, logSafeEvent } from '../utils/safeLog';
 import Stripe from 'stripe';
 import StripeWebhookEvent from '../models/stripeWebhookEventModel';
 import { processCompletedCheckout } from '../controllers/stripeCheckout';
@@ -133,13 +134,7 @@ const processClaimedEvent = async (
       },
     );
 
-    console.error('[StripeWebhook] Event processing failed.', {
-      eventId: event.stripeEventId,
-      eventType: event.eventType,
-      attempt,
-      state: isFinalAttempt ? 'failed' : 'retry_scheduled',
-      errorCode,
-    });
+    logSafeEvent("stripeWebhookWorker.stripewebhook_event_processing_failed");
   }
 };
 
@@ -163,7 +158,7 @@ const claimNextEvent = async () => {
     },
     {
       sort: { createdAt: 1 },
-      new: true,
+      returnDocument: 'after',
     },
   );
 };
@@ -187,9 +182,7 @@ const runPoll = (): void => {
 
   activePoll = poll()
     .catch((error: unknown) => {
-      console.error('[StripeWebhook] Queue polling failed.', {
-        errorCode: safeErrorCode(error),
-      });
+      logSafeError("stripeWebhookWorker.stripewebhook_queue_polling_failed", error);
     })
     .finally(() => {
       activePoll = undefined;

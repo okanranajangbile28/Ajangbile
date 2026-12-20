@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders, removeStoredAuthToken, removeSessionScopedValue } from "../utils/authStorage";
 import { useEffect, useState } from "react";
 import {
   CalendarDays,
@@ -32,17 +33,10 @@ const Events = () => {
 
   useEffect(() => {
     const fetchEvents = async () => {
-      const token = localStorage.getItem("ogboniToken");
-
-      if (!token) {
-        navigate("/login", { replace: true });
-        return;
-      }
-
       try {
         const response = await axios.get(
           `${import.meta.env.VITE_SERVER_URL}/api/announcements/member-events`,
-          { headers: { Authorization: `Bearer ${token}` } },
+          { headers: getBearerAuthHeaders("ogboniToken"), withCredentials: true },
         );
 
         const data = Array.isArray(response.data?.events)
@@ -56,8 +50,8 @@ const Events = () => {
           axios.isAxiosError(error) &&
           [401, 403].includes(error.response?.status || 0)
         ) {
-          localStorage.removeItem("ogboniMember");
-          localStorage.removeItem("ogboniToken");
+          removeSessionScopedValue("ogboniMember");
+          removeStoredAuthToken("ogboniToken");
           navigate("/login", {
             replace: true,
             state: { message: "Please log in again to view member events." },

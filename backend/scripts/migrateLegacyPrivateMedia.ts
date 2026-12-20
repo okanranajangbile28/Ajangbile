@@ -43,6 +43,9 @@ const confidentialAssetFolderPrefixes = [
   'membership/passports',
   'membership/signatures',
   'ogboni-members',
+  'users',
+  'announcements',
+  'iledi-ogboni-posts',
   'private-legacy',
 ];
 
@@ -55,6 +58,9 @@ const confidentialAssetPublicIdPrefixes = [
   'private-membership-passports-',
   'private-membership-signatures-',
   'private-ogboni-members-',
+  'private-users-',
+  'private-announcements-',
+  'private-iledi-ogboni-posts-',
 ];
 
 export const normalizeCloudinaryImageFormat = (
@@ -79,9 +85,13 @@ export const isConfidentialCloudinaryAsset = (value: unknown): boolean => {
     typeof asset.public_id === 'string' ? asset.public_id.toLowerCase() : '';
 
   return (
-    confidentialAssetPublicIdPrefixes.some((prefix) =>
-      publicId.startsWith(prefix),
-    ) ||
+    publicId
+      .split('/')
+      .some((segment) =>
+        confidentialAssetPublicIdPrefixes.some((prefix) =>
+          segment.startsWith(prefix),
+        ),
+      ) ||
     confidentialAssetFolderPrefixes.some((prefix) =>
       paths.some((item) => item === prefix || item.startsWith(`${prefix}/`)),
     )
@@ -176,7 +186,6 @@ export const createLegacyPrivateTargetPublicId = (
 
 interface MediaField {
   name: string;
-  memberSignupOnly?: boolean;
   publicIdField?: string;
 }
 
@@ -205,6 +214,8 @@ const confidentialCollections: ConfidentialCollection[] = [
   },
   { name: 'MemberSignupRequest', model: MemberSignupRequest, fields: [{ name: 'photo' }] },
   { name: 'OgboniMember', model: OgboniMember, fields: [{ name: 'photo' }] },
+  { name: 'Announcement', model: Announcement, fields: [{ name: 'image' }] },
+  { name: 'IlediOgboniPost', model: IlediOgboniPost, fields: [{ name: 'image' }] },
   { name: 'Order', model: Order, fields: [{ name: 'bankTransferReceipt' }] },
   {
     name: 'Consultation',
@@ -219,8 +230,7 @@ const confidentialCollections: ConfidentialCollection[] = [
   {
     name: 'User',
     model: User,
-    // Account photos outside the member-signup flow are intentionally public.
-    fields: [{ name: 'photo', memberSignupOnly: true }],
+    fields: [{ name: 'photo' }],
   },
 ];
 
@@ -339,27 +349,19 @@ export const hasCompatibleCompanionPublicId = (
   companionPublicId === '' ||
   (typeof companionPublicId === 'string' && companionPublicId === sourcePublicId);
 
-const isMemberSignupReference = (value: string): boolean =>
-  /(?:^|\/)member-signups\//i.test(value) ||
-  /(?:^|\/)private-member-signups-/i.test(value);
-
 const cloudinaryUrlsInText = (value: string): string[] =>
   value.match(/https:\/\/res\.cloudinary\.com\/[^\s"'<>]+/gi) ?? [];
 
 const publicReferenceCollections: Array<{
   model: Model<any>;
   fields: string[];
-  includeUserPhotos?: boolean;
 }> = [
   { model: Product, fields: ['images'] },
   { model: Blog, fields: ['thumbnail', 'content'] },
   { model: BlogV2, fields: ['coverImage', 'content'] },
-  { model: Announcement, fields: ['image', 'message'] },
   { model: OgboniBlog, fields: ['coverImage', 'content'] },
   { model: Testimonial, fields: ['authorImage'] },
-  { model: IlediOgboniPost, fields: ['image', 'content'] },
   { model: Order, fields: ['orderItems.image'] },
-  { model: User, fields: ['photo'], includeUserPhotos: true },
 ];
 
 const collectTextLeaves = (value: unknown): string[] => {
@@ -420,13 +422,6 @@ const collectConfidentialReferences = async (
       for await (const document of cursor) {
         const originalValue = document[fieldSpec.name];
         if (typeof originalValue !== 'string') continue;
-
-        if (
-          fieldSpec.memberSignupOnly &&
-          !isMemberSignupReference(originalValue)
-        ) {
-          continue;
-        }
 
         const parsed = parseLegacyCloudinaryImageUrl(originalValue, cloudName);
         if (!parsed) {
@@ -516,12 +511,6 @@ const collectConfidentialReferences = async (
           for (const url of urls) {
             const parsed = parseLegacyCloudinaryImageUrl(url, cloudName);
             if (!parsed) continue;
-            if (
-              definition.includeUserPhotos &&
-              isMemberSignupReference(url)
-            ) {
-              continue;
-            }
 
             publicReferencesScanned++;
             publicReferenceIds.add(parsed.publicId);

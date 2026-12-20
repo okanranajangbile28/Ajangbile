@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { trustedCloudinaryMediaUrl } from "../../utils/cloudinaryMedia";
@@ -77,15 +78,11 @@ const initialFormData = {
 // ======================================================
 
 const getAdminAuthConfig = () => {
-  const token = localStorage.getItem("token");
 
-  if (!token) {
-    throw new Error("Administrator login required.");
-  }
 
   return {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...getBearerAuthHeaders("token"),
     },
     withCredentials: true,
   };

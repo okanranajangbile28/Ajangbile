@@ -5,6 +5,7 @@ import validator from 'validator';
 
 import MemberSignupRequest from '../models/memberSignupRequest';
 import User from '../models/userModel';
+import { logSafeError } from '../utils/safeLog';
 
 // ======================================================
 // SECURITY HELPERS
@@ -30,9 +31,13 @@ const isAdmin = (res: Response): boolean => {
   return res.locals.user?.role === 'admin';
 };
 
-const internalError = (res: Response, operation: string): void => {
-  console.error(`Membership operation failed: ${operation}`);
-
+const internalError = (
+  res: Response,
+  operation: string,
+  error: unknown,
+): void => {
+  const safeOperation = operation.replace(/[^A-Za-z0-9_.-]/g, '_');
+  logSafeError(`memberSignupController.${safeOperation}`, error);
   res.status(500).json({
     success: false,
     message: 'Unable to complete the request. Please try again later.',
@@ -198,7 +203,7 @@ export const signupRequest = async (
       return;
     }
 
-    internalError(res, 'signup');
+    internalError(res, 'signup', error);
   }
 };
 
@@ -229,8 +234,8 @@ export const getSignupRequests = async (
       success: true,
       requests,
     });
-  } catch {
-    internalError(res, 'list applications');
+  } catch (error) {
+    internalError(res, 'list applications', error);
   }
 };
 
@@ -412,7 +417,7 @@ export const approveSignupRequest = async (
       return;
     }
 
-    internalError(res, 'approve application');
+    internalError(res, 'approve application', error);
   }
 };
 
@@ -473,7 +478,7 @@ export const rejectSignupRequest = async (
       success: true,
       message: 'Signup request rejected.',
     });
-  } catch {
-    internalError(res, 'reject application');
+  } catch (error) {
+    internalError(res, 'reject application', error);
   }
 };

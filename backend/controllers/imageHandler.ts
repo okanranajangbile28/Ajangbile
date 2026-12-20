@@ -317,6 +317,9 @@ const confidentialFolders = new Set([
   'membership/passports',
   'membership/signatures',
   'ogboni-members',
+  'users',
+  'announcements',
+  'iledi-ogboni-posts',
 ]);
 
 const uploadImage = (

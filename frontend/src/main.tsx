@@ -11,6 +11,10 @@ import { Provider } from "react-redux";
 
 import { TranslationProvider } from "./translation/TranslationContext";
 import CookieConsent from "./components/CookieConsent";
+import "./utils/apiCredentials";
+import { migrateLegacyAuthStorage } from "./utils/authStorage";
+
+migrateLegacyAuthStorage();
 
 const rootElement = document.getElementById("root") as HTMLElement;
 

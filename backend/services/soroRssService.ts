@@ -388,9 +388,6 @@ export const syncSoroRss = async () => {
       }
     }
 
-    console.log(
-      `[Soro] Sync completed. Imported: ${imported}, Skipped: ${skipped}, Failed: ${failed}`,
-    );
 
     return {
       imported,

@@ -1,6 +1,17 @@
+import { logSafeError, logSafeEvent } from './safeLog';
 import { Resend } from 'resend';
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+let resendClient: Resend | undefined;
+
+const getResendClient = (): Resend => {
+  if (resendClient) return resendClient;
+
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) throw new Error('Email service is not configured.');
+
+  resendClient = new Resend(apiKey);
+  return resendClient;
+};
 
 const CREST_URL = 'https://www.ajangbileheritage.com/images/crest.png';
 
@@ -56,7 +67,6 @@ const formatInitiationTime = (time: string): string => {
   // Fallback
   // ---------------------------------------------------
 
-  console.warn(`⚠️ Unable to format initiation time: "${trimmedTime}"`);
 
   return trimmedTime;
 };
@@ -87,14 +97,7 @@ export const sendInitiationEmail = async ({
   initiationInstructions,
 }: InitiationEmailOptions) => {
   try {
-    console.log('======================================');
-    console.log('📧 SENDING INITIATION CEREMONY EMAIL');
-    console.log(`Recipient: ${email}`);
-    console.log(`Name: ${fullName}`);
-    console.log(`Raw Date: ${initiationDate}`);
-    console.log(`Raw Time: ${initiationTime}`);
-    console.log(`Venue: ${initiationVenue}`);
-    console.log('======================================');
+    logSafeEvent('sendInitiationEmail.delivery_started');
 
     // =================================================
     // FORMAT DATE
@@ -119,7 +122,7 @@ export const sendInitiationEmail = async ({
     // SEND EMAIL
     // =================================================
 
-    const { data, error } = await resend.emails.send({
+    const { data, error } = await getResendClient().emails.send({
       from: 'Iledi Ajangbile <admin@ajangbileheritage.com>',
 
       to: email,
@@ -490,23 +493,16 @@ ${initiationInstructions || 'Please follow all instructions provided by the admi
     });
 
     if (error) {
-      console.error('❌ Resend initiation email error:', error);
+      logSafeError("sendInitiationEmail.resend_initiation_email_error", error);
 
       throw new Error(error.message);
     }
 
-    console.log('======================================');
-    console.log('✅ INITIATION CEREMONY EMAIL SENT');
-    console.log(`Recipient: ${email}`);
-    console.log(`Formatted Date: ${formattedDate}`);
-    console.log(`Formatted Time: ${formattedTime}`);
-    console.log('======================================');
+    logSafeEvent('sendInitiationEmail.delivery_completed');
 
     return data;
   } catch (err) {
-    console.error('❌ Failed to send initiation ceremony email:');
-
-    console.error(err);
+    logSafeError('sendInitiationEmail.delivery_failed', err);
 
     throw err;
   }

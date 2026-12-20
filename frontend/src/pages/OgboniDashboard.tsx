@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../utils/authStorage";
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -41,13 +42,9 @@ const OgboniDashboard = () => {
 
   const fetchAnnouncements = useCallback(async () => {
     try {
-      const token = localStorage.getItem("ogboniToken");
-
-      if (!token) return;
-
       const res = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/api/announcements`,
-        { headers: { Authorization: `Bearer ${token}` } },
+        { headers: getBearerAuthHeaders("ogboniToken"), withCredentials: true },
       );
 
       setAnnouncements(

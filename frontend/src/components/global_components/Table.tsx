@@ -1,14 +1,18 @@
-import { useTable, Column } from 'react-table';
+import { useTable, Column, Row } from 'react-table';
 
-interface TableProps {
-  columns: readonly Column<any>[];
-  data: any[];
-  handleClick?: (row: any) => void;
+interface TableProps<T extends object> {
+  columns: Column<T>[];
+  data: T[];
+  handleClick?: (row: Row<T>) => void;
 }
 
-const Table = ({ columns, data, handleClick }: TableProps) => {
+const Table = <T extends object>({
+  columns,
+  data,
+  handleClick,
+}: TableProps<T>) => {
   const { getTableProps, getTableBodyProps, headerGroups, rows, prepareRow } =
-    useTable({ columns, data });
+    useTable<T>({ columns, data });
   return (
     <table {...getTableProps()} className='font-baz1 w-full'>
       <thead>

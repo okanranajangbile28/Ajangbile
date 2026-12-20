@@ -637,14 +637,27 @@ const BecomeMember = () => {
       // ==================================================
 
       const applicationId = data.application?._id || data.applicationId;
+      const receiptAuthorizationToken = data.receiptAuthorizationToken;
 
       if (!applicationId) {
-        console.error("Application ID missing:", data);
+        console.error("Membership application response was incomplete.");
 
         setError(
           "Your application was created, but we could not continue with payment.",
         );
 
+        setLoading(false);
+        return;
+      }
+
+      if (
+        paymentMethod === "bank_transfer" &&
+        (typeof receiptAuthorizationToken !== "string" ||
+          receiptAuthorizationToken.length === 0)
+      ) {
+        setError(
+          "Your application was created, but its receipt authorization could not be confirmed. Please contact support before submitting another application.",
+        );
         setLoading(false);
         return;
       }
@@ -685,6 +698,10 @@ const BecomeMember = () => {
           `${serverUrl}/api/membership-applications/application-fee/bank-transfer`,
           {
             method: "POST",
+            headers: {
+              "X-Application-Id": applicationId,
+              "X-Application-Receipt-Authorization": receiptAuthorizationToken,
+            },
             body: transferFormData,
           },
         );

@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "axios";
 
@@ -7,15 +8,11 @@ import { AdminState } from "../../types/admin";
 const PRODUCTS_API = `${import.meta.env.VITE_SERVER_URL}/api/products`;
 
 const getProductAuthConfig = () => {
-  const token = localStorage.getItem("token");
 
-  if (!token) {
-    throw new Error("Please log in again.");
-  }
 
   return {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...getBearerAuthHeaders("token"),
     },
   };
 };
@@ -38,7 +35,7 @@ export const fetchOrderStats = createAsyncThunk(
     end?: string;
   }) => {
     const response = await axios.get(
-      `${import.meta.env.VITE_SERVER_URL}/order/pctchange?time=${period}${
+      `${import.meta.env.VITE_SERVER_URL}/api/order/pctChange?time=${period}${
         start && end
           ? `&customTimeStart=${encodeURIComponent(
               start,
@@ -56,7 +53,7 @@ export const fetchVisitorStats = createAsyncThunk(
   "admin/fetchVisitorStats",
   async (period: string) => {
     const response = await axios.get(
-      `${import.meta.env.VITE_SERVER_URL}/visitor/pctchange?time=${period}`,
+      `${import.meta.env.VITE_SERVER_URL}/api/visitor/pctChange?time=${period}`,
       { withCredentials: true },
     );
 
@@ -65,7 +62,7 @@ export const fetchVisitorStats = createAsyncThunk(
 );
 
 export const fetchOrders = createAsyncThunk("admin/fetchOrders", async () => {
-  const response = await axios.get(`${import.meta.env.VITE_SERVER_URL}/order`, {
+  const response = await axios.get(`${import.meta.env.VITE_SERVER_URL}/api/order`, {
     withCredentials: true,
   });
 
@@ -76,7 +73,7 @@ export const fetchSingleOrder = createAsyncThunk(
   "admin/fetchSingleOrder",
   async (id: string) => {
     const response = await axios.get(
-      `${import.meta.env.VITE_SERVER_URL}/order/${id}`,
+      `${import.meta.env.VITE_SERVER_URL}/api/order/${id}`,
       { withCredentials: true },
     );
 
@@ -94,7 +91,7 @@ export const createProduct = createAsyncThunk(
 export const createBlog = createAsyncThunk(
   "admin/createBlog",
   async (data: FormData) => {
-    await axios.post(`${import.meta.env.VITE_SERVER_URL}/blog`, data, {
+    await axios.post(`${import.meta.env.VITE_SERVER_URL}/api/blogs`, data, {
       headers: {
         "Content-Type": "multipart/form-data",
       },
@@ -121,8 +118,8 @@ export const updateProduct = createAsyncThunk(
 export const updateBlog = createAsyncThunk(
   "admin/updateBlog",
   async ({ id, data }: { id: string; data: FormData }) => {
-    const response = await axios.put(
-      `${import.meta.env.VITE_SERVER_URL}/blogs/${id}`,
+    const response = await axios.patch(
+      `${import.meta.env.VITE_SERVER_URL}/api/blogs/${id}`,
       data,
       {
         headers: {
@@ -148,7 +145,7 @@ export const deleteProduct = createAsyncThunk(
 export const deleteBlog = createAsyncThunk(
   "admin/deleteBlog",
   async (id: string) => {
-    await axios.delete(`${import.meta.env.VITE_SERVER_URL}/blogs/${id}`, {
+    await axios.delete(`${import.meta.env.VITE_SERVER_URL}/api/blogs/${id}`, {
       withCredentials: true,
     });
   },
@@ -164,7 +161,7 @@ export const updateOrderStatus = createAsyncThunk(
     orderStatus: "pending" | "completed";
   }) => {
     const response = await axios.patch(
-      `${import.meta.env.VITE_SERVER_URL}/order/${id}`,
+      `${import.meta.env.VITE_SERVER_URL}/api/order/${id}`,
       {
         orderStatus,
       },
@@ -187,7 +184,7 @@ export const getTopProducts = createAsyncThunk(
     end?: string;
   }) => {
     const response = await axios.get(
-      `${import.meta.env.VITE_SERVER_URL}/order/bestSellers?period=${period}${
+      `${import.meta.env.VITE_SERVER_URL}/api/order/bestSellers?period=${period}${
         start && end
           ? `&customTimeStart=${encodeURIComponent(
               start,
@@ -215,7 +212,7 @@ export const getAggregateOrder = createAsyncThunk(
     const response = await axios.get(
       `${
         import.meta.env.VITE_SERVER_URL
-      }/order/aggregateOrder?period=${period}${
+      }/api/order/aggregateOrder?period=${period}${
         start && end
           ? `&customTimeStart=${encodeURIComponent(
               start,

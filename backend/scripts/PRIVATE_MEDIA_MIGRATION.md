@@ -1,12 +1,14 @@
 # Existing confidential Cloudinary media
 
 This migration protects legacy confidential references in membership
-applications, member signups, Ogboni members, bank-transfer orders, and
-consultations. It also inventories public images in Cloudinary folders reserved
-for confidential uploads. Unreferenced assets in those folders are included
-unless the same asset is referenced by public content. General account photos
-and public product, blog, announcement, testimonial, and member-feed images are
-left untouched.
+applications, member signup requests, website member accounts, Ogboni members,
+bank-transfer orders, consultations, member announcements, and Iledi community posts. It also
+inventories public images in Cloudinary folders reserved for confidential
+uploads. Unreferenced assets in those folders are included unless the same
+asset is referenced by public content. Member account photos, announcements,
+and Iledi feed images are confidential because these records are available to
+the account holder, approved members, or administrators. Public product, blog,
+and testimonial images are left untouched.
 
 The dry run is read-only. It reads known MongoDB media-reference fields and
 uses Cloudinary's read-only Admin API to enumerate image, raw, and video assets
@@ -59,6 +61,12 @@ the verified backup and journal on the controlled machine until completion.
    zero. Do not display or export applicant media during verification.
 7. Retain the journal and database backup securely until the migration and
    administrator review are complete. Do not commit the journal.
+
+The inventory and migration are resumable. Already authenticated assets,
+including the previously secured 163-asset set, are counted as protected and
+are not renamed again. A separate journal should be used for a later,
+specifically approved migration so the recovery history of the earlier run is
+preserved.
 
 Example commands, run from `backend` after `npm run build`:
 

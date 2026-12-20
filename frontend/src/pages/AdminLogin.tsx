@@ -1,6 +1,7 @@
 import { useState } from "react";
 import axios from "axios";
 import { Link, useNavigate } from "react-router-dom";
+import { getApiBaseUrl, removeStoredAuthToken, setStoredAuthToken } from "../utils/authStorage";
 
 const AdminLogin = () => {
   const navigate = useNavigate();
@@ -16,7 +17,7 @@ const AdminLogin = () => {
       setLoading(true);
 
       const res = await axios.post(
-        `${import.meta.env.VITE_SERVER_URL}/api/user/admin-login`,
+        `${getApiBaseUrl()}/user/admin-login`,
         {
           email,
           password,
@@ -27,11 +28,20 @@ const AdminLogin = () => {
       );
 
       if (res.data.status === "success") {
-        // Save JWT token
-        localStorage.setItem("token", res.data.token);
+        setStoredAuthToken("token", res.data.token);
 
-        // Save logged in user
-        localStorage.setItem("user", JSON.stringify(res.data.data.user));
+        try {
+          const session = await axios.get(
+            `${getApiBaseUrl()}/user/me`,
+            { withCredentials: true },
+          );
+          const cookieUser = session.data.data;
+          if (cookieUser?.role === "admin" || cookieUser?.role === "developer") {
+            removeStoredAuthToken("token");
+          }
+        } catch {
+          // Keep the tab-only bearer fallback if the browser blocks the cookie.
+        }
 
         // Go to dashboard
         navigate("/admin", { replace: true });

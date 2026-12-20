@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../utils/authStorage";
 import { useEffect, useState, useRef, ChangeEvent, FormEvent } from "react";
 import axios from "axios";
 import { Save, ImagePlus } from "lucide-react";
@@ -310,12 +311,6 @@ const CreateProductPage = () => {
 
     setError("");
 
-    const token = localStorage.getItem("token");
-
-    if (!token || !token.trim()) {
-      setError("Please log in as an administrator before continuing.");
-      return;
-    }
 
     const validationError = validateForm();
 
@@ -345,7 +340,7 @@ const CreateProductPage = () => {
 
       const config = {
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...getBearerAuthHeaders("token"),
         },
       };
 

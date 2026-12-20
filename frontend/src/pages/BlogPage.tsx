@@ -12,7 +12,7 @@ const BlogPage = ({ admin }: { admin?: boolean }) => {
 
 	useEffect(() => {
 		dispatch(fetchBlogs());
-	}, []);
+	}, [dispatch]);
 
 	useEffect(() => {
 		document.title = 'Okanran Ajangbile | Blog';

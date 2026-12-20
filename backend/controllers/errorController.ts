@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 
 import AppError from '../utils/appError';
+import { logSafeError } from '../utils/safeLog';
 
 interface ErrorDetails {
   name?: string;
@@ -138,7 +139,7 @@ export default (
 
   // Unexpected server errors.
   if (statusCode >= 500) {
-    console.error(`[API ERROR] HTTP ${statusCode} - Server request failed.`);
+    logSafeError('errorController.unhandled_error', err);
   }
 
   // Prevent caching of error responses.

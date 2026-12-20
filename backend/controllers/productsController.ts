@@ -269,7 +269,7 @@ export const updateProduct = catchAsync(async (req, res, next) => {
     req.params.id,
     { $set: updates },
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     },
   );
@@ -301,7 +301,7 @@ export const deleteProduct = catchAsync(async (req, res, next) => {
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     },
   );

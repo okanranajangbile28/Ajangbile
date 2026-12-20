@@ -7,7 +7,6 @@ import { JSDOM } from 'jsdom';
 import createDOMPurify from 'dompurify';
 import hpp from 'hpp';
 import cookieParser from 'cookie-parser';
-import session from 'express-session';
 import compression from 'compression';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
@@ -56,16 +55,6 @@ if (isProduction) {
 }
 
 // ======================================================
-// SESSION SECRET VALIDATION
-// ======================================================
-
-const sessionSecret = process.env.SESSION_SECRET;
-
-if (!sessionSecret || sessionSecret.length < 32) {
-  throw new Error('SESSION_SECRET is missing or insufficiently secure.');
-}
-
-// ======================================================
 // DOMPURIFY
 // ======================================================
 
@@ -77,6 +66,13 @@ const DOMPurify = createDOMPurify(window);
 // ======================================================
 
 app.use(helmet());
+app.use((_req, res, next) => {
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=()',
+  );
+  next();
+});
 
 // ======================================================
 // CORS
@@ -160,7 +156,7 @@ app.use((req, res, next) => {
     });
   }
 
-  const hasBrowserAuthCookie = /(?:^|;\s*)(?:jwt|ajangbile\.sid)=/.test(
+  const hasBrowserAuthCookie = /(?:^|;\s*)(?:jwt|ogboni_jwt)=/.test(
     req.headers.cookie || '',
   );
 
@@ -251,35 +247,6 @@ app.use(
 // ======================================================
 
 app.use(cookieParser());
-
-// ======================================================
-// SESSION CONFIGURATION
-// ======================================================
-
-const sessionMiddleware = session({
-  name: 'ajangbile.sid',
-
-  secret: sessionSecret,
-
-  resave: false,
-
-  saveUninitialized: false,
-
-  cookie: {
-    secure: isProduction,
-    httpOnly: true,
-    sameSite: 'lax',
-    maxAge: 360000,
-  },
-});
-
-app.use((req, res, next) => {
-  if (isWebhookRequest(req.path)) {
-    return next();
-  }
-
-  return sessionMiddleware(req, res, next);
-});
 
 // ======================================================
 // PREVENT MONGO INJECTION

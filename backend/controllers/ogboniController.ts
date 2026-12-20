@@ -1,3 +1,4 @@
+import { logSafeError, logSafeEvent } from '../utils/safeLog';
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -36,6 +37,22 @@ const signOgboniToken = (id: string) =>
     },
   );
 
+const ogboniCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite:
+    process.env.NODE_ENV === 'production'
+      ? ('none' as const)
+      : ('lax' as const),
+  path: '/',
+});
+
+export const logoutOgboniMember = (_req: Request, res: Response): void => {
+  res.clearCookie('ogboni_jwt', ogboniCookieOptions());
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({ success: true });
+};
+
 const normalizeEmail = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -56,8 +73,8 @@ const isValidPassword = (value: unknown): value is string =>
   Buffer.byteLength(value.trim(), 'utf8') <= 72;
 
 const handleError = (res: Response, operation: string) => {
-  console.error(`Ogboni operation failed: ${operation}`);
-
+  const safeOperation = operation.replace(/[^A-Za-z0-9_.-]/g, '_');
+  logSafeEvent(`ogboniController.${safeOperation}_failed`);
   res.status(500).json({
     success: false,
     message: 'Something went wrong. Please try again.',
@@ -216,6 +233,20 @@ export const loginMember = async (
     }
 
     const token = signOgboniToken(user.id);
+    const cookieDays = Number(process.env.JWT_COOKIE_EXPIRES_IN);
+
+    if (!Number.isFinite(cookieDays) || cookieDays <= 0) {
+      res.status(500).json({
+        success: false,
+        message: 'Authentication configuration error.',
+      });
+      return;
+    }
+
+    res.cookie('ogboni_jwt', token, {
+      ...ogboniCookieOptions(),
+      expires: new Date(Date.now() + cookieDays * 24 * 60 * 60 * 1000),
+    });
 
     let photo = '';
 
@@ -426,7 +457,7 @@ export const approveMember = async (
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     );
@@ -466,9 +497,9 @@ export const approveMember = async (
 
     try {
       await sendApprovalEmail(member.email, member.fullName || member.username);
-    } catch {
+    } catch (error) {
       emailSent = false;
-      console.error('Ogboni approval email failed');
+      logSafeError('ogboniController.approval_email_delivery_failed', error);
     }
 
     res.status(200).json({
@@ -523,7 +554,7 @@ export const rejectMember = async (
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     );
@@ -675,7 +706,7 @@ export const updateMemberProfile = async (
         $set: updates,
       },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     );
@@ -765,7 +796,7 @@ export const forgotPassword = async (
         member.fullName || member.username,
         resetToken,
       );
-    } catch {
+    } catch (error) {
       await OgboniMember.updateOne(
         {
           _id: member.id,
@@ -779,7 +810,7 @@ export const forgotPassword = async (
         },
       );
 
-      console.error('Ogboni password reset email failed');
+      logSafeError('ogboniController.password_reset_email_failed', error);
     }
 
     recoveryResponse(res);
@@ -859,7 +890,7 @@ export const resetPassword = async (
         },
       },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     );

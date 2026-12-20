@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../utils/authStorage";
 import { useEffect, useState } from "react";
 import { Bell, CalendarDays, ArrowLeft, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -23,13 +24,9 @@ const WeeklyUpdates = () => {
   useEffect(() => {
     const fetchWeeklyUpdates = async () => {
       try {
-        const token = localStorage.getItem("ogboniToken");
-
-        if (!token) return;
-
         const response = await axios.get(
           `${import.meta.env.VITE_SERVER_URL}/api/announcements`,
-          { headers: { Authorization: `Bearer ${token}` } },
+          { headers: getBearerAuthHeaders("ogboniToken"), withCredentials: true },
         );
 
         const data = Array.isArray(response.data?.announcements)

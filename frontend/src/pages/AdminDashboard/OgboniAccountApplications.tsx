@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { useEffect, useState } from "react";
 import axios from "axios";
 
@@ -15,14 +16,10 @@ interface Member {
 }
 
 const getAdminAuthConfig = () => {
-  const token = localStorage.getItem("token");
-  if (!token) {
-    throw new Error("Your admin session has expired. Please log in again.");
-  }
 
   return {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...getBearerAuthHeaders("token"),
     },
   };
 };

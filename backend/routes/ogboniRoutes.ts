@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import {
   registerMember,
   loginMember,
+  logoutOgboniMember,
   getOgboniMemberSession,
   getOgboniLearningContent,
   getAllMembers,
@@ -101,6 +102,8 @@ router.post(
 );
 
 router.post('/login', loginLimiter, loginMember);
+
+router.post('/logout', logoutOgboniMember);
 
 router.post('/forgot-password', forgotPasswordLimiter, forgotPassword);
 

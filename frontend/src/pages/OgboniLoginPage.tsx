@@ -1,3 +1,4 @@
+import { getApiBaseUrl, removeStoredAuthToken, setStoredAuthToken } from "../utils/authStorage";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FaEye, FaEyeSlash } from "react-icons/fa";
@@ -28,12 +29,13 @@ const OgboniLoginPage = () => {
 
     try {
       const response = await fetch(
-        `${import.meta.env.VITE_SERVER_URL}/api/ogboni/login`,
+        `${getApiBaseUrl()}/ogboni/login`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
           },
+          credentials: "include",
           body: JSON.stringify(formData),
         },
       );
@@ -88,7 +90,19 @@ const OgboniLoginPage = () => {
        */
 
       if (data.token) {
-        localStorage.setItem("ogboniToken", data.token);
+        try {
+          const session = await fetch(
+            `${getApiBaseUrl()}/ogboni/session`,
+            { credentials: "include", cache: "no-store" },
+          );
+          if (session.ok) {
+            removeStoredAuthToken("ogboniToken");
+          } else {
+            setStoredAuthToken("ogboniToken", data.token);
+          }
+        } catch {
+          setStoredAuthToken("ogboniToken", data.token);
+        }
       }
 
       navigate("/ogboni-community", {

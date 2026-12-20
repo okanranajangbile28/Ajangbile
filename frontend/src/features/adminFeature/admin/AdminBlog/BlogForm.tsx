@@ -326,10 +326,7 @@ const AdminBlogForm = ({
       return;
     }
 
-    if (!localStorage.getItem("token")) {
-      setSubmitError("Please log in again before submitting.");
-      return;
-    }
+
 
     const validationError = validateForm();
 

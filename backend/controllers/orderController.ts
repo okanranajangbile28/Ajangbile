@@ -1,3 +1,4 @@
+import { logSafeEvent } from '../utils/safeLog';
 import moment from 'moment';
 import crypto from 'crypto';
 import { Request, Response } from 'express';
@@ -700,7 +701,7 @@ export const createBankTransferOrder = catchAsync(
       productName: string;
       price: number;
       image: string;
-      productID: unknown;
+      productID: string;
       sizes: Array<{
         size: string;
         quantity: number;
@@ -771,7 +772,7 @@ export const createBankTransferOrder = catchAsync(
 
         image: product.images?.[0] || '',
 
-        productID: product._id,
+        productID: String(product._id),
 
         sizes: [
           {
@@ -1084,9 +1085,6 @@ export const verifyBankTransferOrder = catchAsync(
         totalAmount: Number(order.total_amount) || 0,
       });
 
-      console.log(
-        `📧 Bank transfer order receipt sent to ${order.shippingInfo.email}`,
-      );
     } catch (emailError) {
       // ==================================================
       // IMPORTANT
@@ -1097,10 +1095,7 @@ export const verifyBankTransferOrder = catchAsync(
       //
       // ==================================================
 
-      console.error(
-        '❌ Bank transfer verified, but order receipt email failed:',
-        emailError,
-      );
+      logSafeEvent("orderController.bank_transfer_verified_but_order_receipt_email_f");
     }
 
     // ====================================================

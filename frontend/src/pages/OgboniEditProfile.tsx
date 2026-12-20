@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../utils/authStorage";
 import { useEffect, useState, ChangeEvent, FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -61,13 +62,6 @@ const OgboniEditProfile = () => {
 
     if (!member._id) return;
 
-    const token = localStorage.getItem("ogboniToken");
-
-    if (!token) {
-      navigate("/ogboni-membership-check", { replace: true });
-      return;
-    }
-
     try {
       setSaving(true);
 
@@ -92,8 +86,9 @@ const OgboniEditProfile = () => {
         {
           headers: {
             "Content-Type": "multipart/form-data",
-            Authorization: `Bearer ${token}`,
+            ...getBearerAuthHeaders("ogboniToken"),
           },
+          withCredentials: true,
         },
       );
 

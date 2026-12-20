@@ -5,6 +5,7 @@ import sanitizeHtml from 'sanitize-html';
 
 import BlogV2 from '../models/BlogV2';
 import { cleanSoroContent } from '../services/soroRssService';
+import { logSafeError } from '../utils/safeLog';
 
 // ================= VALIDATION HELPERS =================
 
@@ -172,8 +173,7 @@ const handleError = (
     return;
   }
 
-  console.error(`[BlogV2] ${operation} failed.`);
-
+  logSafeError('blogV2Controller.article_request_failed', error);
   res.status(500).json({
     success: false,
     message: 'Unable to complete the article request.',
@@ -266,7 +266,7 @@ export const getBlog = async (req: Request, res: Response): Promise<void> => {
         $inc: { views: 1 },
       },
       {
-        new: true,
+        returnDocument: 'after',
         timestamps: false,
       },
     ).lean();
@@ -373,7 +373,7 @@ export const updateBlog = async (
       req.params.id,
       { $set: updateData },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     ).lean();

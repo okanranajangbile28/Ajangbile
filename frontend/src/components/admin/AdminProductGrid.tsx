@@ -94,12 +94,6 @@ const AdminProductGrid = ({ products }: Props) => {
       return;
     }
 
-    const token = localStorage.getItem("token");
-
-    if (!token) {
-      window.alert("Your session has expired. Please log in again.");
-      return;
-    }
 
     const confirmed = window.confirm(
       `Are you sure you want to remove "${name}" from the shop?\n\nThis product will no longer be available in the public product listing.`,

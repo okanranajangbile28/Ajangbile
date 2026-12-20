@@ -1,3 +1,4 @@
+import { logSafeError, logSafeEvent } from './safeLog';
 import twilio from 'twilio';
 
 const client = twilio(
@@ -44,21 +45,14 @@ Initiation Fee: ${formattedFee}
 For more information visit:
 https://www.ajangbileheritage.com`;
 
-    const sms = await client.messages.create({
+    await client.messages.create({
       body: message,
       from: process.env.TWILIO_PHONE_NUMBER,
       to: phone,
     });
 
-    console.log('========== TWILIO RESPONSE ==========');
-    console.log('SID:', sms.sid);
-    console.log('Status:', sms.status);
-    console.log('Error Code:', sms.errorCode);
-    console.log('Error Message:', sms.errorMessage);
-    console.log('To:', sms.to);
-    console.log('From:', sms.from);
-    console.log('====================================');
+    logSafeEvent('sendSMS.delivery_attempt_completed');
   } catch (err) {
-    console.error('Twilio SMS Error:', err);
+    logSafeError("sendSMS.twilio_sms_error", err);
   }
 };

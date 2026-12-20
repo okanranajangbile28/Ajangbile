@@ -215,7 +215,7 @@ export const updateBlog = catchAsync(async (req, res) => {
     req.params.id,
     { $set: updates },
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     },
   ).lean();

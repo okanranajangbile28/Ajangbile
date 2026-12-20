@@ -94,7 +94,7 @@ export const updateMe = catchAsync<'auth'>(async (req, res, next) => {
   }
 
   const updatedUser = await User.findByIdAndUpdate(req.user.id, filteredBody, {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
   }).select(
     '-password -passwordConfirm -passwordResetToken -passwordResetExpires',
@@ -210,7 +210,7 @@ export const updateUser = catchAsync(async (req, res, next) => {
     req.params.id,
     filteredBody,
     {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     },
   ).select(

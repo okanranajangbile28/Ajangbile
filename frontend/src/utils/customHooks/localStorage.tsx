@@ -1,40 +1,49 @@
-import { useState } from 'react';
+import { Dispatch, SetStateAction, useState } from 'react';
 
-const useLocalStorage = (key: string, defaultValue: any) => {
-  // Create state variable to store
-  // localStorage value in state
-  const [localStorageValue, setLocalStorageValue] = useState(() => {
+const useLocalStorage = <T,>(
+  key: string,
+  defaultValue: T,
+): [T, Dispatch<SetStateAction<T>>] => {
+  const [localStorageValue, setLocalStorageValue] = useState<T>(() => {
+    if (typeof window === 'undefined') return defaultValue;
+
     try {
-      const value = localStorage.getItem(key);
-      // If value is already present in
-      // localStorage then return it
+      const value = window.localStorage.getItem(key);
 
-      // Else set default value in
-      // localStorage and then return it
-      if (value) {
-        return JSON.parse(value);
-      } else {
-        localStorage.setItem(key, JSON.stringify(defaultValue));
-        return defaultValue;
-      }
-    } catch (error) {
-      localStorage.setItem(key, JSON.stringify(defaultValue));
-      return defaultValue;
+      if (value !== null) return JSON.parse(value) as T;
+
+      window.localStorage.setItem(key, JSON.stringify(defaultValue));
+    } catch {
+      // Keep the hook usable when browser storage is disabled or unavailable.
     }
+
+    return defaultValue;
   });
 
-  // this method update our localStorage and our state
-  const setLocalStorageStateValue = (valueOrFn: any) => {
-    let newValue;
-    if (typeof valueOrFn === 'function') {
-      const fn = valueOrFn;
-      newValue = fn(localStorageValue);
-    } else {
-      newValue = valueOrFn;
-    }
-    localStorage.setItem(key, JSON.stringify(newValue));
-    setLocalStorageValue(newValue);
+  const setLocalStorageStateValue: Dispatch<SetStateAction<T>> = (valueOrFn) => {
+    setLocalStorageValue((currentValue) => {
+      const newValue =
+        typeof valueOrFn === 'function'
+          ? (valueOrFn as (previousValue: T) => T)(currentValue)
+          : valueOrFn;
+
+      try {
+        if (typeof window !== 'undefined') {
+          const serializedValue = JSON.stringify(newValue);
+          if (serializedValue === undefined) {
+            window.localStorage.removeItem(key);
+          } else {
+            window.localStorage.setItem(key, serializedValue);
+          }
+        }
+      } catch {
+        // The in-memory state still updates when browser storage is unavailable.
+      }
+
+      return newValue;
+    });
   };
+
   return [localStorageValue, setLocalStorageStateValue];
 };
 

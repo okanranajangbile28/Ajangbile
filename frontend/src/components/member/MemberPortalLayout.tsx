@@ -1,3 +1,4 @@
+import { clearStoredAuthSession, removeSessionScopedValue } from "../../utils/authStorage";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -97,8 +98,12 @@ const MemberPortalLayout = ({ children }: MemberPortalLayoutProps) => {
   }, [location.pathname]);
 
   const handleLogout = () => {
-    localStorage.removeItem("ogboniMember");
-    localStorage.removeItem("ogboniToken");
+    void fetch(`${import.meta.env.VITE_SERVER_URL}/api/ogboni/logout`, {
+      method: "POST",
+      credentials: "include",
+    }).catch(() => undefined);
+    clearStoredAuthSession("ogboniToken");
+    removeSessionScopedValue("ogboniMember");
 
     setMobileMenuOpen(false);
 

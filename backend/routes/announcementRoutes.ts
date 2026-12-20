@@ -18,6 +18,10 @@ import {
 
 import { protect, restrictTo } from '../controllers/authControllers';
 import { protectOgboniMember } from '../middleware/ogboniAuth';
+import {
+  secureAdminMediaResponse,
+  secureApprovedMemberMediaResponse,
+} from '../utils/privateCloudinaryMedia';
 
 const router = express.Router();
 
@@ -36,13 +40,24 @@ const announcementMutationLimiter = rateLimit({
 // GET ALL
 // =========================
 
-router.get('/member-events', protectOgboniMember, getMemberEvents);
+router.get(
+  '/member-events',
+  protectOgboniMember,
+  secureApprovedMemberMediaResponse,
+  getMemberEvents,
+);
 
-router.get('/', protectOgboniMember, getAnnouncements);
+router.get(
+  '/',
+  protectOgboniMember,
+  secureApprovedMemberMediaResponse,
+  getAnnouncements,
+);
 
 // All announcement writes are restricted to signed-in administrators.
 router.use(protect);
 router.use(restrictTo('admin', 'developer'));
+router.use(secureAdminMediaResponse);
 
 router.get('/admin', getAdminAnnouncements);
 
@@ -54,7 +69,7 @@ router.post(
   '/',
   announcementMutationLimiter,
   uploadAnnouncementImage(),
-  cloudUpload('announcements'),
+  cloudUpload('announcements', { deliveryType: 'authenticated' }),
   processMultipleImages,
   createAnnouncement,
 );
@@ -67,7 +82,7 @@ router.patch(
   '/:id',
   announcementMutationLimiter,
   uploadAnnouncementImage(),
-  cloudUpload('announcements'),
+  cloudUpload('announcements', { deliveryType: 'authenticated' }),
   processMultipleImages,
   updateAnnouncement,
 );

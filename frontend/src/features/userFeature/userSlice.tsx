@@ -4,20 +4,45 @@ import * as Cookies from 'js-cookie';
 import { OrderType } from '../../types/order';
 import { UserStateType, UserType } from '../../types/user';
 import { FieldValues } from 'react-hook-form';
+import {
+	clearStoredAuthSession,
+  getApiBaseUrl,
+	getStoredAuthToken,
+	removeStoredAuthToken,
+	setStoredAuthToken,
+} from '../../utils/authStorage';
+
+const apiBaseUrl = getApiBaseUrl();
+
+const verifyCookieSession = async (fallbackToken?: string) => {
+	try {
+		const response = await axios.get(`${apiBaseUrl}/user/me`, {
+			withCredentials: true,
+		});
+		removeStoredAuthToken('token');
+		return response.data.data;
+	} catch (cookieError) {
+		if (!fallbackToken) throw cookieError;
+
+		const response = await axios.get(`${apiBaseUrl}/user/me`, {
+			withCredentials: true,
+			headers: { Authorization: `Bearer ${fallbackToken}` },
+		});
+		setStoredAuthToken('token', fallbackToken);
+		return response.data.data;
+	}
+};
 
 export const fetchProfile = createAsyncThunk('user/fetchProfile', async () => {
-	const response = await axios.get(
-		`${import.meta.env.VITE_SERVER_URL}/user/me`,
-		{ withCredentials: true }
-	);
-	return response.data.data;
+	return verifyCookieSession(getStoredAuthToken('token') || undefined);
 });
 
 export const fetchUserOrder = createAsyncThunk(
 	'user/fetchUserOrder',
 	async () => {
 		const response = await axios.get(
-			`${import.meta.env.VITE_SERVER_URL}/order/myorders`
+			`${apiBaseUrl}/order/myOrders`,
+			{ withCredentials: true }
 		);
 		return response.data.data;
 	}
@@ -37,17 +62,23 @@ export const checkVisitorCount = createAsyncThunk(
 );
 
 export const logOut = createAsyncThunk('user/logOut', async () => {
-	const response = await axios.get(
-		`${import.meta.env.VITE_SERVER_URL}/user/logout`
-	);
-	return response.data.status;
+	try {
+		const response = await axios.post(
+			`${apiBaseUrl}/user/logout`,
+			{},
+			{ withCredentials: true }
+		);
+		return response.data.status;
+	} finally {
+		clearStoredAuthSession('token');
+	}
 });
 
 export const jwtAuth = createAsyncThunk(
 	'user/jwtAuth',
 	async ([email, password]: string[]) => {
 		const response = await axios.post(
-			`${import.meta.env.VITE_SERVER_URL}/user/login`,
+			`${apiBaseUrl}/user/login`,
 			{
 				email,
 				password,
@@ -56,7 +87,7 @@ export const jwtAuth = createAsyncThunk(
 				withCredentials: true,
 			}
 		);
-		return response.data.data.user;
+		return verifyCookieSession(response.data.token);
 	}
 );
 
@@ -64,10 +95,11 @@ export const signup = createAsyncThunk(
 	'user/signup',
 	async (data: FieldValues) => {
 		const response = await axios.post(
-			`${import.meta.env.VITE_SERVER_URL}/user/signup`,
-			data
+			`${apiBaseUrl}/user/signup`,
+			data,
+			{ withCredentials: true },
 		);
-		return response.data.data.user;
+		return verifyCookieSession(response.data.token);
 	}
 );
 
@@ -198,6 +230,9 @@ const userSlice = createSlice({
 			state.loading = false;
 		});
 		builder.addCase(logOut.rejected, (state, action) => {
+			state.isAuthenticated = false;
+			state.user = { ...initialState.user };
+			state.orders = [];
 			state.loading = false;
 			state.remove_auth_error = action.error.message as string;
 		});

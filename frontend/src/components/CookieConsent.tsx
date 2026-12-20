@@ -27,9 +27,9 @@ function enableAnalytics() {
 
   // Initialize Google Analytics only once.
   if (typeof window.gtag !== "function") {
-    window.gtag = function (..._args: unknown[]) {
-      // Match Google's gtag.js bootstrap: queue the arguments object.
-      window.dataLayer.push(arguments);
+    window.gtag = (...args: unknown[]) => {
+      // Match Google's gtag.js bootstrap by queueing each argument list.
+      window.dataLayer.push(args);
     };
 
     window.gtag("js", new Date());

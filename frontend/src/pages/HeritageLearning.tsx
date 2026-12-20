@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders, removeStoredAuthToken, removeSessionScopedValue } from "../utils/authStorage";
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -51,13 +52,6 @@ const HeritageLearning = () => {
   const [loadError, setLoadError] = useState(false);
 
   const loadContent = useCallback(async () => {
-    const token = localStorage.getItem("ogboniToken");
-
-    if (!token) {
-      navigate("/ogboni-membership-check", { replace: true });
-      return;
-    }
-
     setLoading(true);
     setLoadError(false);
 
@@ -67,15 +61,16 @@ const HeritageLearning = () => {
         {
           headers: {
             Accept: "application/json",
-            Authorization: `Bearer ${token}`,
+            ...getBearerAuthHeaders("ogboniToken"),
           },
+          credentials: "include",
           cache: "no-store",
         },
       );
 
       if (response.status === 401 || response.status === 403) {
-        localStorage.removeItem("ogboniMember");
-        localStorage.removeItem("ogboniToken");
+        removeSessionScopedValue("ogboniMember");
+        removeStoredAuthToken("ogboniToken");
         navigate("/ogboni-membership-check", { replace: true });
         return;
       }

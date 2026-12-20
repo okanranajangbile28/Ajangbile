@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../utils/authStorage";
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import {
@@ -50,7 +51,6 @@ const OgboniCommunityHome = () => {
     null,
   );
 
-  const token = localStorage.getItem("ogboniToken");
 
   /*
    * ============================================================
@@ -58,18 +58,12 @@ const OgboniCommunityHome = () => {
    * ============================================================
    */
   const fetchPosts = useCallback(async () => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
-
     try {
       const response = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/posts`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getBearerAuthHeaders("ogboniToken"),
+          withCredentials: true,
         },
       );
 
@@ -79,7 +73,7 @@ const OgboniCommunityHome = () => {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, []);
 
   useEffect(() => {
     fetchPosts();
@@ -91,16 +85,13 @@ const OgboniCommunityHome = () => {
    * ============================================================
    */
   const toggleLike = async (postId: string) => {
-    if (!token) return;
-
     try {
       await axios.post(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/posts/${postId}/like`,
         {},
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getBearerAuthHeaders("ogboniToken"),
+          withCredentials: true,
         },
       );
 
@@ -116,8 +107,6 @@ const OgboniCommunityHome = () => {
    * ============================================================
    */
   const addComment = async (postId: string) => {
-    if (!token) return;
-
     const text = commentText[postId]?.trim();
 
     if (!text) return;
@@ -131,9 +120,8 @@ const OgboniCommunityHome = () => {
           content: text,
         },
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getBearerAuthHeaders("ogboniToken"),
+          withCredentials: true,
         },
       );
 
@@ -156,15 +144,12 @@ const OgboniCommunityHome = () => {
    * ============================================================
    */
   const deleteComment = async (postId: string, commentId: string) => {
-    if (!token) return;
-
     try {
       await axios.delete(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/posts/${postId}/comments/${commentId}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getBearerAuthHeaders("ogboniToken"),
+          withCredentials: true,
         },
       );
 

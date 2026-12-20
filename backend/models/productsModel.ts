@@ -146,12 +146,10 @@ const productSchema = new Schema<IProduct>(
    HIDE INACTIVE PRODUCTS
 ========================================================== */
 
-productSchema.pre<Query<any, IProduct>>(/^find/, function (next) {
+productSchema.pre<Query<any, IProduct>>(/^find/, function () {
   this.find({
     active: { $ne: false },
   });
-
-  next();
 });
 
 /* ==========================================================

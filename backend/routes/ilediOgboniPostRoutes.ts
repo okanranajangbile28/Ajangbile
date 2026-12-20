@@ -15,6 +15,10 @@ import { protect, restrictTo } from '../controllers/authControllers';
 import { protectOgboniMember } from '../middleware/ogboniAuth';
 
 import { uploadPhoto, cloudUpload } from '../controllers/imageHandler';
+import {
+  secureAdminMediaResponse,
+  secureApprovedMemberMediaResponse,
+} from '../utils/privateCloudinaryMedia';
 
 const router = express.Router();
 
@@ -30,8 +34,9 @@ router.post(
   '/image',
   protect,
   restrictTo('admin', 'developer'),
+  secureAdminMediaResponse,
   uploadPhoto(),
-  cloudUpload('iledi-ogboni-posts'),
+  cloudUpload('iledi-ogboni-posts', { deliveryType: 'authenticated' }),
   (req, res) => {
     const images = req.body.images || [];
 
@@ -55,6 +60,7 @@ router.post(
   '/',
   protect,
   restrictTo('admin', 'developer'),
+  secureAdminMediaResponse,
   createIlediOgboniPost,
 );
 
@@ -63,6 +69,7 @@ router.patch(
   '/:id',
   protect,
   restrictTo('admin', 'developer'),
+  secureAdminMediaResponse,
   updateIlediOgboniPost,
 );
 
@@ -71,6 +78,7 @@ router.delete(
   '/:id',
   protect,
   restrictTo('admin', 'developer'),
+  secureAdminMediaResponse,
   deleteIlediOgboniPost,
 );
 
@@ -79,6 +87,7 @@ router.get(
   '/admin',
   protect,
   restrictTo('admin', 'developer'),
+  secureAdminMediaResponse,
   getIlediOgboniPosts,
 );
 
@@ -90,13 +99,23 @@ router.get(
 */
 
 // View private community feed
-router.get('/', protectOgboniMember, getIlediOgboniPosts);
+router.get(
+  '/',
+  protectOgboniMember,
+  secureApprovedMemberMediaResponse,
+  getIlediOgboniPosts,
+);
 
 // Like / unlike post
 router.post('/:id/like', protectOgboniMember, toggleIlediOgboniPostLike);
 
 // Add comment
-router.post('/:id/comments', protectOgboniMember, addIlediOgboniPostComment);
+router.post(
+  '/:id/comments',
+  protectOgboniMember,
+  secureApprovedMemberMediaResponse,
+  addIlediOgboniPostComment,
+);
 
 // Delete own comment
 router.delete(

@@ -26,6 +26,7 @@ import { multiplePhotos } from '../controllers/imageHandler';
 
 import { protect, restrictTo } from '../controllers/authControllers';
 import { secureAdminMediaResponse } from '../utils/privateCloudinaryMedia';
+import { requireApplicationReceiptAuthorization } from '../utils/applicationReceiptAuthorization';
 
 const router = express.Router();
 
@@ -76,6 +77,7 @@ router.post(
 router.post(
   '/application-fee/bank-transfer',
   receiptSubmissionLimiter,
+  requireApplicationReceiptAuthorization,
   multiplePhotos([
     {
       name: 'applicationFeeReceipt',

@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import {
@@ -65,19 +66,9 @@ const IlediOgboniPost = () => {
 
   const serverUrl = import.meta.env.VITE_SERVER_URL;
 
-  const getAdminToken = useCallback((): string => {
-    return (
-      localStorage.getItem("token") || localStorage.getItem("accessToken") || ""
-    );
-  }, []);
-
   const getAuthHeaders = useCallback(() => {
-    const token = getAdminToken();
-
-    return {
-      Authorization: `Bearer ${token}`,
-    };
-  }, [getAdminToken]);
+    return getBearerAuthHeaders("token");
+  }, []);
 
   const fetchPosts = useCallback(async () => {
     try {

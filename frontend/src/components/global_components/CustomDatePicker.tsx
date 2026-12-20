@@ -30,7 +30,7 @@ const CustomDatePicker = () => {
 			day: '2-digit',
 		});
 		dispatch(setCustomDate({ start, end }));
-	}, [selectedRange]);
+	}, [selectedRange, dispatch]);
 
 	const maxDate = new Date();
 	const minDate = new Date(2024, 0, 1);

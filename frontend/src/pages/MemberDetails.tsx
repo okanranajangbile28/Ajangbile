@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../utils/authStorage";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -56,17 +57,11 @@ export default function MemberDetails() {
         setLoading(true);
         setError("");
 
-        const token = localStorage.getItem("ogboniToken");
-        if (!token) {
-          throw new Error("Please log in as an approved member to view this profile.");
-        }
-
         const response = await fetch(
           `${import.meta.env.VITE_SERVER_URL}/api/ogboni/directory`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
+            headers: getBearerAuthHeaders("ogboniToken"),
+            credentials: "include",
           },
         );
 

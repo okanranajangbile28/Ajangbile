@@ -1,3 +1,4 @@
+import { logSafeError, logSafeEvent } from '../utils/safeLog';
 import { Request, Response } from 'express';
 import Consultation from '../models/consultationModel';
 
@@ -27,16 +28,11 @@ export const getAllConsultations = async (
       consultations,
     });
   } catch (error: unknown) {
-    console.error('❌ Error fetching consultation records:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to fetch consultation records.';
+    logSafeError("adminConsultationController.error_fetching_consultation_records", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to fetch consultation records. Please try again later.',
     });
   }
 };
@@ -68,14 +64,11 @@ export const getConsultation = async (
       consultation,
     });
   } catch (error: unknown) {
-    console.error('❌ Error fetching consultation:', error);
-
-    const message =
-      error instanceof Error ? error.message : 'Unable to fetch consultation.';
+    logSafeError("adminConsultationController.error_fetching_consultation", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to fetch consultation. Please try again later.',
     });
   }
 };
@@ -163,18 +156,7 @@ export const markConsultationAsPaid = async (
     // ADMIN LOG
     // ==================================================
 
-    console.log('======================================');
-    console.log('✅ CONSULTATION BANK TRANSFER CONFIRMED');
-    console.log(`Consultation ID: ${consultation._id}`);
-    console.log(`Consultation: ${consultation.consultationName}`);
-    console.log(`Amount: $${consultation.amount.toFixed(2)}`);
-    console.log(`Email: ${consultation.email || 'Not provided'}`);
-    console.log(`Payment Status: ${consultation.paymentStatus}`);
-    console.log(`Bank Status: ${consultation.bankTransferStatus}`);
-    console.log(
-      `Verified Date: ${consultation.bankTransferDate?.toISOString()}`,
-    );
-    console.log('======================================');
+    logSafeEvent('adminConsultationController.consultation_bank_transfer_confirmed');
 
     res.status(200).json({
       success: true,
@@ -182,16 +164,11 @@ export const markConsultationAsPaid = async (
       consultation,
     });
   } catch (error: unknown) {
-    console.error('❌ Error confirming consultation payment:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to confirm consultation payment.';
+    logSafeError("adminConsultationController.error_confirming_consultation_payment", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to confirm consultation payment. Please try again later.',
     });
   }
 };
@@ -273,15 +250,7 @@ export const rejectConsultationPayment = async (
     // ADMIN LOG
     // ==================================================
 
-    console.log('======================================');
-    console.log('❌ CONSULTATION BANK TRANSFER REJECTED');
-    console.log(`Consultation ID: ${consultation._id}`);
-    console.log(`Consultation: ${consultation.consultationName}`);
-    console.log(`Amount: $${consultation.amount.toFixed(2)}`);
-    console.log(`Email: ${consultation.email || 'Not provided'}`);
-    console.log(`Payment Status: ${consultation.paymentStatus}`);
-    console.log(`Bank Status: ${consultation.bankTransferStatus}`);
-    console.log('======================================');
+    logSafeEvent('adminConsultationController.consultation_bank_transfer_rejected');
 
     res.status(200).json({
       success: true,
@@ -289,16 +258,11 @@ export const rejectConsultationPayment = async (
       consultation,
     });
   } catch (error: unknown) {
-    console.error('❌ Error rejecting consultation payment:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to reject consultation payment.';
+    logSafeError("adminConsultationController.error_rejecting_consultation_payment", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to reject consultation payment. Please try again later.',
     });
   }
 };

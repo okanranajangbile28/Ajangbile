@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
+import { logSafeError } from './utils/safeLog';
 import Product from './models/productsModel';
 
 dotenv.config({ path: './config.env' });
@@ -48,8 +49,8 @@ const importData = async () => {
     await Product.create(products);
     console.log('Data successfully loaded 🚀');
     process.exit();
-  } catch (err) {
-    console.log(err);
+  } catch (error) {
+    logSafeError('seed.import_failed', error);
   }
 };
 
@@ -59,8 +60,8 @@ const deleteData = async () => {
     await Product.deleteMany();
     console.log('Data successfully deleted 🗑️');
     process.exit();
-  } catch (err) {
-    console.log(err);
+  } catch (error) {
+    logSafeError('seed.delete_failed', error);
   }
 };
 

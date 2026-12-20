@@ -1,5 +1,6 @@
 import cron, { ScheduledTask } from 'node-cron';
 import { syncSoroRss } from './soroRssService';
+import { logSafeError } from '../utils/safeLog';
 
 // ======================================================
 // SCHEDULER STATE
@@ -26,16 +27,20 @@ const runSync = (source: 'initial' | 'scheduled'): Promise<void> => {
 
   activeSync = Promise.resolve()
     .then(async () => {
-      console.log(`[Soro] Starting ${source} sync.`);
-
       const result = await syncSoroRss();
-
-      console.log(
-        `[Soro] Sync completed. Imported: ${result.imported}, Skipped: ${result.skipped}`,
-      );
+      console.log('[Soro] Sync completed.', {
+        imported: result.imported,
+        skipped: result.skipped,
+        failed: result.failed,
+      });
     })
-    .catch(() => {
-      console.error(`[Soro] ${source} synchronization failed.`);
+    .catch((error: unknown) => {
+      logSafeError(
+        source === 'initial'
+          ? 'soroScheduler.initial_sync_failed'
+          : 'soroScheduler.scheduled_sync_failed',
+        error,
+      );
     })
     .finally(() => {
       activeSync = null;

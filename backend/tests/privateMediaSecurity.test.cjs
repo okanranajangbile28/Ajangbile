@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 
 process.env.JWT_SECRET =
@@ -181,6 +182,20 @@ test('public product-image uploads retain the existing public Cloudinary deliver
     cloudUpload('membership/passports', { deliveryType: 'authenticated' }),
     (req, res) => res.json({ image: req.body.images[0] }),
   );
+  for (const folder of ['users', 'announcements', 'iledi-ogboni-posts']) {
+    app.post(
+      `/private-${folder}`,
+      uploadPhoto(),
+      cloudUpload(folder, { deliveryType: 'authenticated' }),
+      (req, res) => res.json({ image: req.body.images[0] }),
+    );
+  }
+  app.post(
+    '/unsafe-announcement',
+    uploadPhoto(),
+    cloudUpload('announcements'),
+    (req, res) => res.json({ image: req.body.images[0] }),
+  );
 
   await new Promise((resolve) => server.once('listening', resolve));
   const image = await sharp({
@@ -221,6 +236,30 @@ test('public product-image uploads retain the existing public Cloudinary deliver
   assert.equal(receivedOptions[1].format, 'webp');
   assert.match(privatePayload.image, /^membership\/passports\/private-/);
   assert.ok(!privatePayload.image.startsWith('https://'));
+
+  for (const [folder, index] of [
+    ['users', 2],
+    ['announcements', 3],
+    ['iledi-ogboni-posts', 4],
+  ]) {
+    const privateFolderResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}/private-${folder}`,
+      { method: 'POST', body: makeForm() },
+    );
+    const privateFolderPayload = await privateFolderResponse.json();
+    assert.equal(privateFolderResponse.status, 200);
+    assert.equal(receivedOptions[index].folder, folder);
+    assert.equal(receivedOptions[index].type, 'authenticated');
+    assert.match(privateFolderPayload.image, new RegExp(`^${folder}/private-`));
+    assert.ok(!privateFolderPayload.image.startsWith('https://'));
+  }
+
+  const unsafeResponse = await fetch(
+    `http://127.0.0.1:${server.address().port}/unsafe-announcement`,
+    { method: 'POST', body: makeForm() },
+  );
+  assert.equal(unsafeResponse.status, 500);
+  assert.equal(receivedOptions.length, 5);
 });
 
 test('Cloudinary administrator download links are authenticated and expire within one hour', () => {
@@ -285,6 +324,7 @@ test('membership applications store private asset IDs and omit document referenc
 
   const response = {
     code: 0,
+    headers: {},
     payload: undefined,
     status(code) {
       this.code = code;
@@ -292,6 +332,10 @@ test('membership applications store private asset IDs and omit document referenc
     },
     json(payload) {
       this.payload = payload;
+      return this;
+    },
+    setHeader(name, value) {
+      this.headers[name] = value;
       return this;
     },
   };
@@ -393,7 +437,7 @@ test('application-fee transfer receipt submission stores a protected ID and retu
   const originalApplicationFindById = MembershipApplication.findById;
   const originalPricingFindOne = Pricing.findOne;
   const application = {
-    _id: 'application-fee-private-media-test',
+    _id: '507f1f77bcf86cd799439011',
     applicationFeeStatus: 'Pending',
     save: async () => {},
   };
@@ -418,6 +462,7 @@ test('application-fee transfer receipt submission stores a protected ID and retu
 
   const response = {
     code: 0,
+    headers: {},
     payload: undefined,
     status(code) {
       this.code = code;
@@ -427,11 +472,25 @@ test('application-fee transfer receipt submission stores a protected ID and retu
       this.payload = payload;
       return this;
     },
+    setHeader(name, value) {
+      this.headers[name] = value;
+      return this;
+    },
   };
 
   await submitApplicationFeeBankTransfer(
     {
-      body: { applicationId: application._id },
+      get(name) {
+        return {
+          'x-application-id': application._id,
+          'x-application-receipt-authorization': require('../dist/utils/applicationReceiptAuthorization').createApplicationReceiptAuthorization(
+            application._id,
+          ),
+        }[name.toLowerCase()];
+      },
+      body: {
+        applicationId: application._id,
+      },
       files: {
         applicationFeeReceipt: [{ buffer: Buffer.from('fixture-receipt') }],
       },
@@ -659,6 +718,7 @@ test('anonymous and ordinary registered users cannot receive administrator docum
     );
   });
 
+  app.use(cookieParser());
   app.get(
     '/admin-document',
     protect,
@@ -670,6 +730,7 @@ test('anonymous and ordinary registered users cannot receive administrator docum
           photo: 'private-membership-passports-0123456789abcdef',
           photoPublicId: 'private-membership-passports-0123456789abcdef',
           signature: 'private-membership-signatures-0123456789abcdef',
+          image: 'private-announcements-0123456789abcdef',
         },
       }),
   );
@@ -680,20 +741,26 @@ test('anonymous and ordinary registered users cannot receive administrator docum
   const anonymous = await fetch(`${origin}/admin-document`);
   assert.equal(anonymous.status, 401);
 
-  User.findById = async (id) => ({
-    _id: id,
-    role: 'member',
-    changedPasswordAfter: () => false,
+  User.findById = (id) => ({
+    select: async () => ({
+      _id: id,
+      role: 'member',
+      active: true,
+      changedPasswordAfter: () => false,
+    }),
   });
   const member = await fetch(`${origin}/admin-document`, {
     headers: { Authorization: `Bearer ${tokenFor('64b000000000000000000041')}` },
   });
   assert.equal(member.status, 403);
 
-  User.findById = async (id) => ({
-    _id: id,
-    role: 'admin',
-    changedPasswordAfter: () => false,
+  User.findById = (id) => ({
+    select: async () => ({
+      _id: id,
+      role: 'admin',
+      active: true,
+      changedPasswordAfter: () => false,
+    }),
   });
   const admin = await fetch(`${origin}/admin-document`, {
     headers: { Authorization: `Bearer ${tokenFor('64b000000000000000000042')}` },
@@ -705,7 +772,85 @@ test('anonymous and ordinary registered users cannot receive administrator docum
   assert.equal(payload.application.photoPublicId, undefined);
   assert.match(payload.application.photo, /^https:\/\/api\.cloudinary\.com\//);
   assert.match(payload.application.signature, /^https:\/\/api\.cloudinary\.com\//);
+  assert.match(payload.application.image, /^https:\/\/api\.cloudinary\.com\//);
   assert.ok(payload.application.photo.includes('expires_at='));
+
+  const cookieAdminToken = tokenFor('64b000000000000000000043');
+  const cookieAdmin = await fetch(`${origin}/admin-document`, {
+    headers: { Cookie: `jwt=${cookieAdminToken}` },
+  });
+  assert.equal(cookieAdmin.status, 200);
+
+  User.findById = (id) => ({
+    select: async () => ({
+      _id: id,
+      role: 'admin',
+      active: false,
+      changedPasswordAfter: () => false,
+    }),
+  });
+  const deactivated = await fetch(`${origin}/admin-document`, {
+    headers: {
+      Authorization: `Bearer ${tokenFor('64b000000000000000000044')}`,
+    },
+  });
+  assert.equal(deactivated.status, 401);
+
+  const expiredToken = jwt.sign(
+    { id: '64b000000000000000000045', type: 'website-user' },
+    process.env.JWT_SECRET,
+    { algorithm: 'HS256', expiresIn: -1 },
+  );
+  const expired = await fetch(`${origin}/admin-document`, {
+    headers: { Authorization: `Bearer ${expiredToken}` },
+  });
+  assert.equal(expired.status, 401);
+});
+
+test('approved members receive expiring links for private announcements, feed posts, and profile photos', async (t) => {
+  const app = express();
+  const server = app.listen(0, '127.0.0.1');
+  app.get(
+    '/private-media',
+    (req, _res, next) => {
+      req.ogboniMember = { approved: true };
+      next();
+    },
+    media.secureApprovedMemberMediaResponse,
+    (_req, res) =>
+      res.json({
+        announcement: { image: 'announcements/private-announcements-example' },
+        post: { image: 'iledi-ogboni-posts/private-iledi-ogboni-posts-example' },
+        member: { photo: 'users/private-users-example' },
+      }),
+  );
+  app.get('/private-media-anonymous', media.secureApprovedMemberMediaResponse, (_req, res) =>
+    res.json({ image: 'announcements/private-announcements-example' }),
+  );
+  await new Promise((resolve) => server.once('listening', resolve));
+
+  t.after(async () => {
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  });
+
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const anonymous = await fetch(`${origin}/private-media-anonymous`);
+  assert.equal(anonymous.status, 403);
+
+  const response = await fetch(`${origin}/private-media`);
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store, max-age=0');
+  for (const reference of [
+    payload.announcement.image,
+    payload.post.image,
+    payload.member.photo,
+  ]) {
+    assert.match(reference, /^https:\/\/api\.cloudinary\.com\//);
+    assert.ok(reference.includes('expires_at='));
+  }
 });
 
 test('legacy public Cloudinary assets remain countable without emitting record data', () => {
@@ -717,6 +862,22 @@ test('legacy public Cloudinary assets remain countable without emitting record d
   );
   assert.equal(
     classifyLegacyMediaReference('private-membership-passports-0123456789abcdef'),
+    'protectedPublicIds',
+  );
+  assert.equal(
+    classifyLegacyMediaReference(
+      'announcements/private-announcements-0123456789abcdef',
+    ),
+    'protectedPublicIds',
+  );
+  assert.equal(
+    classifyLegacyMediaReference('users/private-users-0123456789abcdef'),
+    'protectedPublicIds',
+  );
+  assert.equal(
+    classifyLegacyMediaReference(
+      'iledi-ogboni-posts/private-iledi-ogboni-posts-0123456789abcdef',
+    ),
     'protectedPublicIds',
   );
   assert.equal(
@@ -797,6 +958,34 @@ test('confidential Cloudinary inventory recognizes only reserved private folders
   assert.equal(
     isConfidentialCloudinaryAsset({
       public_id: 'private-membership-signatures-0123456789abcdef',
+    }),
+    true,
+  );
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      asset_folder: 'announcements',
+      public_id: 'announcements/private-announcements-0123456789abcdef',
+    }),
+    true,
+  );
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      asset_folder: 'iledi-ogboni-posts',
+      public_id: 'iledi-ogboni-posts/private-iledi-ogboni-posts-0123456789abcdef',
+    }),
+    true,
+  );
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      asset_folder: 'users',
+      public_id: 'users/private-users-0123456789abcdef',
+    }),
+    true,
+  );
+  assert.equal(
+    isConfidentialCloudinaryAsset({
+      asset_folder: 'users',
+      public_id: 'users/legacy-member-photo',
     }),
     true,
   );

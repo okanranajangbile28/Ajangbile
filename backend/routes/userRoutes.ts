@@ -145,7 +145,7 @@ router.post(
   '/signup',
   signupLimiter,
   uploadPhoto(),
-  cloudUpload('users'),
+  cloudUpload('users', { deliveryType: 'authenticated' }),
   signup,
 );
 
@@ -199,7 +199,7 @@ router.patch(
   '/updateMe',
   profileUpdateLimiter,
   uploadPhoto(),
-  cloudUpload('users'),
+  cloudUpload('users', { deliveryType: 'authenticated' }),
   updateMe,
 );
 

@@ -5,6 +5,7 @@ import { isValidObjectId } from 'mongoose';
 
 import OgboniMember from '../models/OgboniMember';
 import AppError from '../utils/appError';
+import { logSafeError } from '../utils/safeLog';
 
 // ================= VERIFY JWT =================
 
@@ -40,16 +41,23 @@ export const protectOgboniMember = async (
 ): Promise<void> => {
   try {
     const authorization = req.headers.authorization;
-
     const match = authorization?.match(/^Bearer\s+(\S+)$/i);
+    const bearerToken = match?.[1];
+    const token =
+      bearerToken && !['null', 'undefined'].includes(bearerToken.toLowerCase())
+        ? bearerToken
+        : req.cookies?.ogboni_jwt;
 
-    if (!match || match[1].length > 8192) {
+    if (
+      (authorization && !match) ||
+      typeof token !== 'string' ||
+      token.length === 0 ||
+      token.length > 8192
+    ) {
       return next(
         new AppError('You must be logged in as an Ogboni member.', 401),
       );
     }
-
-    const token = match[1];
 
     const secret = process.env.JWT_SECRET;
 
@@ -113,8 +121,8 @@ export const protectOgboniMember = async (
     res.set('Cache-Control', 'no-store');
 
     next();
-  } catch {
-    console.error('Ogboni authentication middleware failed.');
+  } catch (error) {
+    logSafeError('ogboniAuth.authentication_middleware_failed', error);
 
     return next(new AppError('Unable to authenticate membership.', 500));
   }

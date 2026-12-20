@@ -6,13 +6,15 @@ import OgboniMember from '../models/OgboniMember';
 import Order from '../models/orderModel';
 import Consultation from '../models/consultationModel';
 import User from '../models/userModel';
+import Announcement from '../models/announcementModel';
+import IlediOgboniPost from '../models/IlediOgboniPost';
 
 const publicUploadUrlPattern =
   '^https://res\\.cloudinary\\.com/[^/]+/image/upload/';
 const protectedUrlPattern =
   '^https://res\\.cloudinary\\.com/[^/]+/image/(private|authenticated)/';
 const protectedReferencePattern =
-  '^(bank-transfer-receipts/|consultation-receipts/|member-signups/|membership/(application-fee-receipts|payment-receipts|passports|signatures)/|ogboni-members/|private-(bank-transfer-receipts|consultation-receipts|member-signups|membership-application-fee-receipts|membership-payment-receipts|membership-passports|membership-signatures|ogboni-members)-|private-legacy/)';
+  '^(bank-transfer-receipts/|consultation-receipts/|member-signups/|membership/(application-fee-receipts|payment-receipts|passports|signatures)/|ogboni-members/|users/|announcements/|iledi-ogboni-posts/|private-(bank-transfer-receipts|consultation-receipts|member-signups|membership-application-fee-receipts|membership-payment-receipts|membership-passports|membership-signatures|ogboni-members|users|announcements|iledi-ogboni-posts)-|private-legacy/)';
 
 export interface LegacyMediaAuditCounts {
   references: number;
@@ -42,7 +44,7 @@ export const classifyLegacyMediaReference = (
   }
 
   if (
-    /^(bank-transfer-receipts\/|consultation-receipts\/|member-signups\/|membership\/(application-fee-receipts|payment-receipts|passports|signatures)\/|ogboni-members\/|private-(bank-transfer-receipts|consultation-receipts|member-signups|membership-application-fee-receipts|membership-payment-receipts|membership-passports|membership-signatures|ogboni-members)-|private-legacy\/)/.test(
+    /^(bank-transfer-receipts\/|consultation-receipts\/|member-signups\/|membership\/(application-fee-receipts|payment-receipts|passports|signatures)\/|ogboni-members\/|users\/|announcements\/|iledi-ogboni-posts\/|private-(bank-transfer-receipts|consultation-receipts|member-signups|membership-application-fee-receipts|membership-payment-receipts|membership-passports|membership-signatures|ogboni-members|users|announcements|iledi-ogboni-posts)-|private-legacy\/)/.test(
       value,
     )
   ) {
@@ -196,17 +198,16 @@ const collections: Array<{
       { name: 'bankTransferReceiptPublicId' },
     ],
   },
+  { name: 'Announcement', model: Announcement, fields: [{ name: 'image' }] },
+  {
+    name: 'IlediOgboniPost',
+    model: IlediOgboniPost,
+    fields: [{ name: 'image' }],
+  },
   {
     name: 'User',
     model: User,
-    // Only member-signup photos are applicant documents. Other User photos
-    // belong to the separate, intentionally public profile-image flow.
-    fields: [
-      {
-        name: 'photo',
-        scopePattern: 'member-signups|private-member-signups-',
-      },
-    ],
+    fields: [{ name: 'photo' }],
   },
 ];
 

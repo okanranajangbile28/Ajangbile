@@ -112,7 +112,7 @@ const BlogSchema = new Schema(
   },
 );
 
-BlogSchema.pre('save', function (next) {
+BlogSchema.pre('save', function () {
   if (!this.slug) {
     this.slug = slugify(this.title, {
       lower: true,
@@ -124,8 +124,6 @@ BlogSchema.pre('save', function (next) {
     1,
     Math.ceil(this.content.split(/\s+/).length / 200),
   );
-
-  next();
 });
 
 export default mongoose.model<IBlog>('BlogV2', BlogSchema);

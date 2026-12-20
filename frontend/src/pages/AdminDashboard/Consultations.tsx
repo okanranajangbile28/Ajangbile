@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import {
@@ -52,15 +53,11 @@ interface ConsultationsResponse {
 }
 
 const getAdminAuthConfig = () => {
-  const token = localStorage.getItem("token");
 
-  if (!token) {
-    throw new Error("Administrator login required.");
-  }
 
   return {
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...getBearerAuthHeaders("token"),
     },
     withCredentials: true,
   };

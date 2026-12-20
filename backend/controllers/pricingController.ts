@@ -228,7 +228,7 @@ export const updatePricing = async (
         $set: validatedPricing,
       },
       {
-        new: true,
+        returnDocument: 'after',
 
         runValidators: true,
 

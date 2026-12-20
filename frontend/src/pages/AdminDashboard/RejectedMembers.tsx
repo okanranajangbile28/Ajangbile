@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { useEffect, useState } from "react";
 import axios from "axios";
 
@@ -30,17 +31,13 @@ const RejectedMembers = () => {
     setError("");
 
     try {
-      const token = localStorage.getItem("token");
 
-      if (!token) {
-        throw new Error("Administrator login required.");
-      }
 
       const res = await axios.get(
         `${import.meta.env.VITE_SERVER_URL}/api/ogboni/rejected`,
         {
           headers: {
-            Authorization: `Bearer ${token}`,
+            ...getBearerAuthHeaders("token"),
           },
           withCredentials: true,
         },

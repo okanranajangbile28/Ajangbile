@@ -111,7 +111,7 @@ const OgboniBlogSchema = new Schema<IOgboniBlog>(
 // ARTICLE VALIDATION
 // =====================================================
 
-OgboniBlogSchema.pre('validate', function (next) {
+OgboniBlogSchema.pre('validate', function () {
   if (this.isNew && !this.slug && this.title) {
     this.slug = slugify(this.title, {
       lower: true,
@@ -133,8 +133,6 @@ OgboniBlogSchema.pre('validate', function (next) {
 
     this.readingTime = Math.max(1, Math.ceil(words / 200));
   }
-
-  next();
 });
 
 // =====================================================

@@ -1,3 +1,4 @@
+import { logSafeError } from './utils/safeLog';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import { Server } from 'http';
@@ -38,7 +39,6 @@ const validateEnvironment = (): void => {
     'JWT_SECRET',
     'JWT_EXPIRES_IN',
     'JWT_COOKIE_EXPIRES_IN',
-    'SESSION_SECRET',
   ];
 
   for (const variable of requiredVariables) {
@@ -56,10 +56,6 @@ const validateEnvironment = (): void => {
 
   if ((process.env.JWT_SECRET?.length ?? 0) < 32) {
     throw new Error('JWT_SECRET must contain at least 32 characters.');
-  }
-
-  if ((process.env.SESSION_SECRET?.length ?? 0) < 32) {
-    throw new Error('SESSION_SECRET must contain at least 32 characters.');
   }
 
   const cookieDays = Number(process.env.JWT_COOKIE_EXPIRES_IN);
@@ -80,7 +76,6 @@ const shutdown = async (reason: string, exitCode = 0): Promise<void> => {
 
   shuttingDown = true;
 
-  console.log(`[Server] Shutdown initiated: ${reason}`);
 
   const forceShutdown = setTimeout(() => {
     console.error('[Server] Shutdown timeout exceeded.');
@@ -147,7 +142,7 @@ const shutdown = async (reason: string, exitCode = 0): Promise<void> => {
 // ======================================================
 
 process.on('uncaughtException', (error) => {
-  console.error('[Server] Uncaught exception:', error.name);
+  logSafeError("server.server_uncaught_exception", error);
 
   void shutdown('uncaughtException', 1);
 });
@@ -210,7 +205,6 @@ const startServer = async (): Promise<void> => {
         return;
       }
 
-      console.log(`[Server] Running on port ${port}.`);
 
       startSoroScheduler();
     });
@@ -221,10 +215,7 @@ const startServer = async (): Promise<void> => {
       void shutdown('HTTP server error', 1);
     });
   } catch (error) {
-    console.error(
-      '[Server] Startup failed:',
-      error instanceof Error ? error.name : 'Unknown error',
-    );
+    logSafeError("server.server_startup_failed", error);
 
     void shutdown('Startup failure', 1);
   }

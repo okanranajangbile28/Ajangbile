@@ -1,3 +1,4 @@
+import { getBearerAuthHeaders } from "../../utils/authStorage";
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "axios";
 
@@ -97,16 +98,11 @@ export const deleteProduct = createAsyncThunk(
   async (id: string) => {
     validateProductId(id);
 
-    const token = localStorage.getItem("token");
-
-    if (!token) {
-      throw new Error("Please log in again.");
-    }
 
     try {
       await axios.delete(`${products_url}/${id}`, {
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...getBearerAuthHeaders("token"),
         },
       });
 

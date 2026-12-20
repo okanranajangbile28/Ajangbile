@@ -18,9 +18,8 @@ const blogSchema = new Schema<IBlog>(
   },
 );
 
-blogSchema.pre<Query<any, IBlog>>(/^find/, function (next) {
+blogSchema.pre<Query<any, IBlog>>(/^find/, function () {
   this.find({ active: { $ne: false } });
-  next();
 });
 const Blog: Model<IBlog> = models.Blog || model<IBlog>('Blog', blogSchema);
 

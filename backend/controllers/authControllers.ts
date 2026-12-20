@@ -10,6 +10,7 @@ import AppError from '../utils/appError';
 import { sendMail } from '../utils/email';
 import { IUser } from '../types';
 import { resolvePrivateMediaReference } from '../utils/privateCloudinaryMedia';
+import { logSafeError } from '../utils/safeLog';
 
 // ======================================================
 // JWT CONFIGURATION
@@ -304,8 +305,13 @@ export const protect = catchAsync<'auth'>(async (req, res, next) => {
       return next(new AppError('Invalid authorization header', 401));
     }
 
-    token = match[1];
-  } else if (typeof req.cookies?.jwt === 'string') {
+    const bearerToken = match[1];
+    if (!['null', 'undefined'].includes(bearerToken.toLowerCase())) {
+      token = bearerToken;
+    }
+  }
+
+  if (!token && typeof req.cookies?.jwt === 'string') {
     token = req.cookies.jwt;
   }
 
@@ -319,7 +325,7 @@ export const protect = catchAsync<'auth'>(async (req, res, next) => {
 
   try {
     decoded = await jwtVerifyPromisified(token, secret);
-  } catch {
+  } catch (error) {
     return next(
       new AppError(
         'Invalid or expired login session. Please log in again.',
@@ -338,10 +344,14 @@ export const protect = catchAsync<'auth'>(async (req, res, next) => {
     return next(new AppError('Invalid authentication token', 401));
   }
 
-  const currentUser = await User.findById(decoded.id);
+  const currentUser = await User.findById(decoded.id).select('+active');
 
   if (!currentUser) {
     return next(new AppError('User no longer exists', 401));
+  }
+
+  if (currentUser.active === false) {
+    return next(new AppError('User account is inactive', 401));
   }
 
   if (currentUser.changedPasswordAfter(decoded.iat)) {
@@ -430,7 +440,7 @@ export const forgotPassword = catchAsync(async (req, res) => {
           please ignore this email.</p>
         `,
     });
-  } catch {
+  } catch (error) {
     await User.updateOne(
       {
         _id: user.id,
@@ -448,7 +458,7 @@ export const forgotPassword = catchAsync(async (req, res) => {
       },
     );
 
-    console.error('Password recovery email failed');
+    logSafeError('authControllers.password_recovery_email_failed', error);
   }
 
   sendRecoveryResponse(res);
@@ -509,7 +519,7 @@ export const adminForgotPassword = catchAsync(async (req, res) => {
           please ignore this email.</p>
         `,
     });
-  } catch {
+  } catch (error) {
     await User.updateOne(
       {
         _id: user.id,
@@ -527,7 +537,7 @@ export const adminForgotPassword = catchAsync(async (req, res) => {
       },
     );
 
-    console.error('Admin password recovery email failed');
+    logSafeError('authControllers.admin_password_recovery_email_failed', error);
   }
 
   sendRecoveryResponse(res);

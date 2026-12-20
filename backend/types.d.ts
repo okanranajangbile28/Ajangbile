@@ -57,7 +57,7 @@ export interface IShippingInfo {
   address: string;
   city: string;
   state: string;
-  postCode?: number;
+  postCode?: string;
   country: string;
   countryCode: string;
   shippingFee: number;
@@ -194,6 +194,7 @@ export interface IReviewStatics {
 // ================= USER =================
 
 export interface IUser extends Document {
+  id: string;
   firstname: string;
   lastname: string;
   fullname: string;

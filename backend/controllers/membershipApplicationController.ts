@@ -1,3 +1,4 @@
+import { logSafeError } from '../utils/safeLog';
 import { Request, Response } from 'express';
 import MembershipApplication from '../models/membershipApplicationModel';
 import Pricing from '../models/pricingModel';
@@ -8,6 +9,12 @@ import { sendMembershipApprovalSMS } from '../utils/sendSMS';
 import catchAsync from '../utils/catchAsync';
 import AppError from '../utils/appError';
 import { sendInitiationEmail } from '../utils/sendInitiationEmail';
+import {
+  assertApplicationReceiptAuthorizationConfigured,
+  createApplicationReceiptAuthorization,
+  verifyApplicationReceiptAuthorization,
+} from '../utils/applicationReceiptAuthorization';
+import { sendSafeControllerError } from '../utils/safeControllerError';
 
 // =======================
 // CLOUDINARY CONFIG
@@ -92,6 +99,10 @@ export const createApplication = async (
   let applicationSaved = false;
 
   try {
+    // Fail before confidential uploads or database writes if the token signer
+    // is not configured correctly.
+    assertApplicationReceiptAuthorizationConfigured();
+
     const files = req.files as {
       passportPhoto?: Express.Multer.File[];
       signature?: Express.Multer.File[];
@@ -165,11 +176,18 @@ export const createApplication = async (
 
     applicationSaved = true;
 
+    const receiptAuthorizationToken = createApplicationReceiptAuthorization(
+      String(application._id),
+    );
+
+    res.setHeader('Cache-Control', 'no-store');
+
     res.status(201).json({
       success: true,
       message:
         'Application created. Payment is required to complete submission.',
       applicationId: application._id,
+      receiptAuthorizationToken,
     });
   } catch (error: any) {
     if (!applicationSaved) {
@@ -184,12 +202,11 @@ export const createApplication = async (
       );
     }
 
-    console.error('❌ Create membership application error:', error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message || 'Failed to submit application.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'membershipApplicationController.create_membership_application_error',
+    );
   }
 };
 
@@ -203,15 +220,36 @@ export const submitApplicationFeeBankTransfer = async (
 ): Promise<void> => {
   try {
     const { applicationId } = req.body;
+    const receiptAuthorizationToken = req.get(
+      'x-application-receipt-authorization',
+    );
 
     // ==================================================
     // APPLICATION ID
     // ==================================================
 
-    if (!applicationId) {
+    if (
+      typeof applicationId !== 'string' ||
+      !/^[a-f\d]{24}$/i.test(applicationId)
+    ) {
       res.status(400).json({
         success: false,
-        message: 'Application ID is required.',
+        message: 'A valid application reference is required.',
+      });
+
+      return;
+    }
+
+    if (
+      !verifyApplicationReceiptAuthorization(
+        receiptAuthorizationToken,
+        applicationId,
+      )
+    ) {
+      res.status(403).json({
+        success: false,
+        message:
+          'This receipt submission is no longer authorized. Restart the application to continue.',
       });
 
       return;
@@ -259,6 +297,19 @@ export const submitApplicationFeeBankTransfer = async (
       res.status(400).json({
         success: false,
         message: 'The application fee has already been paid.',
+      });
+
+      return;
+    }
+
+    if (
+      application.applicationFeeBankTransferStatus === 'Pending' &&
+      application.applicationFeeBankTransferReceipt
+    ) {
+      res.status(409).json({
+        success: false,
+        message:
+          'A receipt is already awaiting review. Contact support if you need to replace it.',
       });
 
       return;
@@ -314,13 +365,11 @@ export const submitApplicationFeeBankTransfer = async (
       redirectUrl: '/bank-transfer-success',
     });
   } catch (error: any) {
-    console.error('❌ Application fee bank transfer submission error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error.message || 'Unable to submit your bank transfer receipt.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'membershipApplicationController.application_fee_transfer_submission_failed',
+    );
   }
 };
 
@@ -401,12 +450,6 @@ export const verifyBankTransfer = async (
 
     console.log('======================================');
     console.log('✅ BANK TRANSFER VERIFIED');
-    console.log(`Application ID: ${application._id}`);
-    console.log(`Name: ${application.fullName}`);
-    console.log(
-      `Reference: ${application.applicationFeeBankTransferReference}`,
-    );
-    console.log(`Amount: $${application.applicationFeeAmount.toFixed(2)}`);
     console.log('======================================');
 
     res.status(200).json({
@@ -415,12 +458,14 @@ export const verifyBankTransfer = async (
       application,
     });
   } catch (error: any) {
-    console.error('❌ Bank transfer verification error:');
-    console.error(error);
+    logSafeError(
+      'membershipApplicationController.application_fee_transfer_verification_failed',
+      error,
+    );
 
     res.status(500).json({
       success: false,
-      message: error.message || 'Failed to verify bank transfer.',
+      message: 'Unable to verify the bank transfer. Please try again later.',
     });
   }
 };
@@ -444,8 +489,10 @@ export const getApplications = async (
       applications,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.get_applications_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
       message: 'Failed to fetch applications.',
@@ -478,8 +525,10 @@ export const getApplication = async (
       application,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.get_application_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
       message: 'Failed to fetch application.',
@@ -500,7 +549,7 @@ export const updateApplication = async (
       req.params.id,
       req.body,
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     );
@@ -519,11 +568,13 @@ export const updateApplication = async (
       application,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.update_application_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to update the application. Please try again later.',
     });
   }
 };
@@ -610,9 +661,12 @@ export const approveApplication = async (
         email: application.email,
         applicationId: application.id,
       });
-    } catch {
+    } catch (error) {
       emailSent = false;
-      console.error('Membership approval email failed.');
+      logSafeError(
+        'membershipApplicationController.approval_email_delivery_failed',
+        error,
+      );
     }
 
     // ==========================================
@@ -629,7 +683,7 @@ export const approveApplication = async (
         initiationFee: application.initiationFee,
       });
     } catch (err) {
-      console.error('SMS sending failed:', err);
+      logSafeError("membershipApplicationController.sms_sending_failed", err);
     }
 
     res.status(200).json({
@@ -641,7 +695,7 @@ export const approveApplication = async (
       application,
     });
   } catch (error: any) {
-    console.error('Membership application approval failed:', error);
+    logSafeError("membershipApplicationController.membership_application_approval_failed", error);
 
     res.status(500).json({
       success: false,
@@ -747,8 +801,11 @@ export const updateApprovedApplicationEmail = async (
         email: application.email,
       },
     });
-  } catch {
-    console.error('Approved applicant email update failed.');
+  } catch (error) {
+    logSafeError(
+      'membershipApplicationController.approved_applicant_email_update_failed',
+      error,
+    );
 
     res.status(500).json({
       success: false,
@@ -807,11 +864,11 @@ export const resendApprovalEmail = async (
       message: 'Approval email resent successfully.',
     });
   } catch (error: any) {
-    console.error('❌ Resend approval email error:', error);
+    logSafeError("membershipApplicationController.resend_approval_email_error", error);
 
     res.status(500).json({
       success: false,
-      message: error.message || 'Unable to resend approval email.',
+      message: 'Unable to resend the approval email. Please try again later.',
     });
   }
 };
@@ -846,11 +903,13 @@ export const rejectApplication = async (
       application,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.reject_application_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to reject the application. Please try again later.',
     });
   }
 };
@@ -875,11 +934,13 @@ export const getPaymentPendingApplications = async (
       applications,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.get_payment_pending_applications_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to fetch payment-pending applications. Please try again later.',
     });
   }
 };
@@ -905,8 +966,10 @@ export const getPendingApplications = async (
       applications,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.get_pending_applications_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
       message: 'Failed to fetch pending applications.',
@@ -957,8 +1020,10 @@ export const getApprovedApplications = async (
       applications: visibleApplications,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.get_approved_applications_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
       message: 'Failed to fetch approved applications.',
@@ -986,8 +1051,10 @@ export const getRejectedApplications = async (
       applications,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.get_rejected_applications_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
       message: 'Failed to fetch rejected applications.',
@@ -1022,11 +1089,13 @@ export const deleteApplication = async (
       message: 'Application deleted successfully.',
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.delete_application_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to delete the application. Please try again later.',
     });
   }
 };
@@ -1187,11 +1256,13 @@ export const scheduleAndSendInitiation = async (
       application,
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.schedule_initiation_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
-      message: error.message || 'Failed to schedule initiation.',
+      message: 'Unable to schedule initiation. Please try again later.',
     });
   }
 };
@@ -1242,11 +1313,13 @@ export const resendInitiationEmail = async (
       message: 'Initiation email resent successfully.',
     });
   } catch (error: any) {
-    console.error(error);
-
+    logSafeError(
+      'membershipApplicationController.resend_initiation_email_failed',
+      error,
+    );
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: 'Unable to resend the initiation email. Please try again later.',
     });
   }
 };

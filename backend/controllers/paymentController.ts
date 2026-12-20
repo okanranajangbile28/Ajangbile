@@ -1,3 +1,5 @@
+import { logSafeError, logSafeEvent } from '../utils/safeLog';
+import { sendSafeControllerError } from '../utils/safeControllerError';
 import Stripe from 'stripe';
 import { Request, Response } from 'express';
 import MembershipApplication from '../models/membershipApplicationModel';
@@ -185,15 +187,11 @@ export const initializeApplicationFeePayment = async (
 
     res.redirect(session.url);
   } catch (error: any) {
-    console.error('❌ Stripe application fee error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message:
-        error?.message ||
-        'Unable to initialize membership application payment.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.application_fee_checkout_failed',
+    );
   }
 };
 
@@ -342,13 +340,11 @@ export const initializeInitiationPayment = async (
 
     res.redirect(session.url);
   } catch (error: any) {
-    console.error('❌ Stripe initiation payment error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error?.message || 'Unable to initialize initiation payment.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.initiation_checkout_failed',
+    );
   }
 };
 
@@ -447,14 +443,11 @@ export const getInitiationBankTransferDetails = async (
         'Please save a screenshot of your payment receipt. The payment receipt will be required when you submit your transfer confirmation.',
     });
   } catch (error: any) {
-    console.error('❌ Bank transfer details error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message:
-        error?.message || 'Unable to load bank transfer payment details.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.bank_transfer_details_failed',
+    );
   }
 };
 
@@ -574,13 +567,11 @@ export const submitInitiationBankTransfer = async (
       redirectUrl: '/bank-transfer-success',
     });
   } catch (error: any) {
-    console.error('❌ Bank transfer submission error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error?.message || 'Unable to submit your bank transfer receipt.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.bank_transfer_submission_failed',
+    );
   }
 };
 
@@ -643,13 +634,11 @@ export const verifyInitiationBankTransfer = async (
       application,
     });
   } catch (error: any) {
-    console.error('❌ Bank transfer verification error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error?.message || 'Unable to verify bank transfer.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.bank_transfer_verification_failed',
+    );
   }
 };
 
@@ -705,13 +694,11 @@ export const rejectInitiationBankTransfer = async (
       application,
     });
   } catch (error: any) {
-    console.error('❌ Bank transfer rejection error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error?.message || 'Unable to reject bank transfer.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.bank_transfer_rejection_failed',
+    );
   }
 };
 
@@ -754,9 +741,7 @@ export const processMembershipCheckout = async (
     receiptDate: Date,
   ) => {
     if (!receiptApplication.email) {
-      console.error('[StripeWebhook] Initiation receipt has no recipient email.', {
-        applicationId: String(receiptApplication._id),
-      });
+      logSafeEvent("paymentController.stripewebhook_initiation_receipt_has_no_recipien");
       return;
     }
 
@@ -773,10 +758,7 @@ export const processMembershipCheckout = async (
         idempotencyKey: `initiation-payment-receipt/${String(receiptApplication._id)}`,
       });
     } catch (error) {
-      console.error('[StripeWebhook] Initiation receipt email could not be sent.', {
-        applicationId: String(receiptApplication._id),
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
+      logSafeError("paymentController.stripewebhook_initiation_receipt_email_could_not", error);
     }
   };
 
@@ -794,9 +776,7 @@ export const processMembershipCheckout = async (
     }
 
     if (application.applicationFeeBankTransferStatus === 'Verified') {
-      console.warn(
-        '[StripeWebhook] Application fee already has a verified bank transfer.',
-      );
+      logSafeEvent('paymentController.webhook_ignored_paid_transfer');
       return;
     }
 
@@ -987,14 +967,11 @@ export const verifyPayment = async (
 
     res.redirect(`${process.env.CLIENT_URL}/payment-success`);
   } catch (error: any) {
-    console.error('❌ Stripe payment verification error:');
-
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error?.message || 'Unable to verify payment.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.stripe_payment_verification_failed',
+    );
   }
 };
 
@@ -1032,12 +1009,10 @@ export const uploadInitiationBankTransferReceipt = async (
       receiptUrl: receiptToken,
     });
   } catch (error: any) {
-    console.error('❌ Receipt upload error:');
-    console.error(error);
-
-    res.status(500).json({
-      success: false,
-      message: error?.message || 'Unable to upload payment receipt.',
-    });
+    sendSafeControllerError(
+      res,
+      error,
+      'paymentController.receipt_upload_failed',
+    );
   }
 };

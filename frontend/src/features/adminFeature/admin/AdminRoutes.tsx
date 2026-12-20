@@ -1,6 +1,7 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { getApiBaseUrl, getStoredAuthToken, removeSessionScopedValue, removeStoredAuthToken } from "../../../utils/authStorage";
 
 const AdminRoutes = () => {
   const [loading, setLoading] = useState(true);
@@ -8,51 +9,58 @@ const AdminRoutes = () => {
 
   useEffect(() => {
     const checkAdminAccess = async () => {
-      try {
-        const token = localStorage.getItem("token");
+      const endpoint = `${getApiBaseUrl()}/user/me`;
+      const isAdministrator = (user: { role?: string } | undefined) =>
+        user?.role === "admin" || user?.role === "developer";
 
-        if (!token) {
-          setAuthorized(false);
+      try {
+        const response = await axios.get(endpoint, { withCredentials: true });
+        const user = response.data.data;
+
+        if (isAdministrator(user)) {
+          removeStoredAuthToken("token");
+          setAuthorized(true);
           setLoading(false);
           return;
         }
 
-        const response = await axios.get(
-          `${import.meta.env.VITE_SERVER_URL}/api/user/me`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          },
-        );
+        setAuthorized(false);
+        removeSessionScopedValue("user");
+        setLoading(false);
+        return;
+      } catch {
+        // Try the temporary tab-scoped token for browsers that block cookies.
+      }
 
-        // IMPORTANT:
-        // Your backend returns:
-        // { status: "success", data: { ...user } }
+      try {
+        const token = getStoredAuthToken("token");
+        if (!token) {
+          setAuthorized(false);
+          removeSessionScopedValue("user");
+          return;
+        }
 
+        const response = await axios.get(endpoint, {
+          withCredentials: true,
+          headers: { Authorization: `Bearer ${token}` },
+        });
         const user = response.data.data;
 
-        if (user && (user.role === "admin" || user.role === "developer")) {
+        if (isAdministrator(user)) {
           setAuthorized(true);
-
-          localStorage.setItem("user", JSON.stringify(user));
         } else {
           setAuthorized(false);
-
-          localStorage.removeItem("user");
+          removeSessionScopedValue("user");
         }
-      } catch (error) {
-        console.error(error);
-
+      } catch {
         setAuthorized(false);
-
-        localStorage.removeItem("user");
+        removeSessionScopedValue("user");
       } finally {
         setLoading(false);
       }
     };
 
-    checkAdminAccess();
+    void checkAdminAccess();
   }, []);
 
   if (loading) {

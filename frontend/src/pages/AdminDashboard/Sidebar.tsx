@@ -1,3 +1,4 @@
+import { clearStoredAuthSession } from "../../utils/authStorage";
 import {
   LayoutDashboard,
   Users,
@@ -109,17 +110,17 @@ const Sidebar = ({ active, setActive }: SidebarProps) => {
 
   const handleLogout = async () => {
     try {
-      await axios.get(`${import.meta.env.VITE_SERVER_URL}/api/user/logout`, {
+      await axios.post(`${import.meta.env.VITE_SERVER_URL}/api/user/logout`, {}, {
         withCredentials: true,
       });
 
-      localStorage.removeItem("user");
+      clearStoredAuthSession("token");
 
       navigate("/admin-login", {
         replace: true,
       });
     } catch {
-      localStorage.removeItem("user");
+      clearStoredAuthSession("token");
 
       navigate("/admin-login", {
         replace: true,

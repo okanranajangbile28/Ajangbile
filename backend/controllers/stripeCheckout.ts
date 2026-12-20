@@ -1,3 +1,4 @@
+import { logSafeError, logSafeEvent } from '../utils/safeLog';
 import Stripe from 'stripe';
 import Product from '../models/productsModel';
 import Order from '../models/orderModel';
@@ -390,7 +391,7 @@ export const processCompletedCheckout = async (
     productName: string;
     price: number;
     image: string;
-    productID: unknown;
+    productID: string;
     sizes: never[];
   }> = [];
 
@@ -453,7 +454,7 @@ export const processCompletedCheckout = async (
 
       image: product.images?.[0] || databaseProduct.images?.[0] || '',
 
-      productID: databaseProduct._id,
+      productID: String(databaseProduct._id),
 
       sizes: [],
     });
@@ -559,9 +560,7 @@ export const processCompletedCheckout = async (
       }
     }
 
-    console.error('[StripeOrder] Failed to save paid order.', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    });
+    logSafeError("stripeCheckout.stripeorder_failed_to_save_paid_order", error);
     throw error;
   }
 
@@ -596,20 +595,14 @@ export const processCompletedCheckout = async (
     });
 
   } catch (emailError) {
-    console.error('[StripeOrder] Receipt email attempt failed.', {
-      errorName:
-        emailError instanceof Error ? emailError.name : 'UnknownError',
-    });
+    logSafeError('stripeCheckout.order_receipt_email_attempt_failed', emailError);
   }
 
   // ====================================================
   // SUCCESS LOG
   // ====================================================
 
-  console.info('[StripeOrder] Paid order recorded.', {
-    orderId: String(order._id),
-    amount: totalAmount,
-  });
+  logSafeEvent("stripeCheckout.stripeorder_paid_order_recorded");
 };
 
 // ======================================================

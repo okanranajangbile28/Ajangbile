@@ -1,3 +1,4 @@
+import { getApiBaseUrl, getBearerAuthHeaders, getStoredAuthToken, removeStoredAuthToken, removeSessionScopedValue } from "../../../utils/authStorage";
 import { createContext, useContext, useEffect, useState } from "react";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 
@@ -36,7 +37,7 @@ export const useAuthorizedOgboniMember = () =>
 
 const clearStoredMemberProfile = () => {
   try {
-    localStorage.removeItem("ogboniMember");
+    removeSessionScopedValue("ogboniMember");
   } catch {
     // The server-verified profile remains in component state.
   }
@@ -46,7 +47,7 @@ const clearStoredMemberSession = () => {
   clearStoredMemberProfile();
 
   try {
-    localStorage.removeItem("ogboniToken");
+    removeStoredAuthToken("ogboniToken");
   } catch {
     // Access remains denied when browser storage is unavailable.
   }
@@ -62,36 +63,35 @@ const OgboniMemberRoutes = () => {
 
   useEffect(() => {
     const path = location.pathname;
-    let token: string | null = null;
-
-    try {
-      token = localStorage.getItem("ogboniToken");
-    } catch {
-      clearStoredMemberProfile();
-    }
-
-    if (!token) {
-      clearStoredMemberProfile();
-      setSession({ status: "unauthorized", path });
-      return;
-    }
+    const token = getStoredAuthToken("ogboniToken");
 
     const controller = new AbortController();
     setSession({ status: "loading", path });
 
     const verifyMemberSession = async () => {
       try {
-        const response = await fetch(
-          `${import.meta.env.VITE_SERVER_URL}/api/ogboni/session`,
+        const makeSessionRequest = (includeBearer: boolean) => fetch(
+          `${getApiBaseUrl()}/ogboni/session`,
           {
             headers: {
               Accept: "application/json",
-              Authorization: `Bearer ${token}`,
+              ...(includeBearer ? getBearerAuthHeaders("ogboniToken") : {}),
             },
+            credentials: "include",
             cache: "no-store",
             signal: controller.signal,
           },
         );
+
+        let response = await makeSessionRequest(false);
+        let usedBearerFallback = false;
+        if (
+          (response.status === 401 || response.status === 403) &&
+          token
+        ) {
+          usedBearerFallback = true;
+          response = await makeSessionRequest(true);
+        }
 
         if (response.status === 401 || response.status === 403) {
           clearStoredMemberSession();
@@ -118,6 +118,9 @@ const OgboniMemberRoutes = () => {
         }
 
         clearStoredMemberProfile();
+        if (!usedBearerFallback) {
+          removeStoredAuthToken("ogboniToken");
+        }
 
         setSession({ status: "ready", path, member });
       } catch {

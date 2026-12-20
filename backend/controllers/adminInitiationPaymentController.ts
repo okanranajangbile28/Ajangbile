@@ -1,3 +1,4 @@
+import { logSafeError, logSafeEvent } from '../utils/safeLog';
 import { Request, Response } from 'express';
 import MembershipApplication from '../models/membershipApplicationModel';
 import { sendInitiationPaymentReceiptEmail } from '../utils/sendEmail';
@@ -142,16 +143,11 @@ export const getAllInitiationPayments = async (
       applications: normalizedApplications,
     });
   } catch (error: unknown) {
-    console.error('❌ Error fetching initiation payments:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to fetch initiation payments.';
+    logSafeError("adminInitiationPaymentController.error_fetching_initiation_payments", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to fetch initiation payments. Please try again later.',
     });
   }
 };
@@ -192,16 +188,11 @@ export const getPendingInitiationPayments = async (
       applications: bankTransferApplications,
     });
   } catch (error: unknown) {
-    console.error('❌ Error fetching pending initiation payments:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to fetch pending initiation payments.';
+    logSafeError("adminInitiationPaymentController.error_fetching_pending_initiation_payments", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to fetch pending initiation payments. Please try again later.',
     });
   }
 };
@@ -245,16 +236,11 @@ export const getInitiationPayment = async (
       application: normalizedApplication,
     });
   } catch (error: unknown) {
-    console.error('❌ Error fetching initiation payment:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to fetch initiation payment.';
+    logSafeError("adminInitiationPaymentController.error_fetching_initiation_payment", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to fetch initiation payment. Please try again later.',
     });
   }
 };
@@ -410,24 +396,10 @@ export const verifyInitiationBankTransfer = async (
       });
       receiptEmailSent = true;
     } catch (error) {
-      console.error('❌ Initiation payment verified but receipt email failed:', {
-        applicationId: String(application._id),
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
+      logSafeError("adminInitiationPaymentController.initiation_payment_verified_but_receipt_email_f", error);
     }
 
-    console.log('======================================');
-    console.log('✅ INITIATION BANK TRANSFER VERIFIED');
-    console.log(`Application ID: ${application._id}`);
-    console.log(`Applicant: ${application.fullName || 'Not provided'}`);
-    console.log(`Package: ${application.initiationPackage || 'Not provided'}`);
-    console.log(
-      `Amount: $${Number(application.paymentAmount || 0).toFixed(2)}`,
-    );
-    console.log(`Email: ${application.email || 'Not provided'}`);
-    console.log(`Payment Status: ${application.paymentStatus}`);
-    console.log(`Bank Transfer Status: ${application.bankTransferStatus}`);
-    console.log('======================================');
+    logSafeEvent('adminInitiationPaymentController.initiation_bank_transfer_verified');
 
     res.status(200).json({
       success: true,
@@ -438,16 +410,11 @@ export const verifyInitiationBankTransfer = async (
       application,
     });
   } catch (error: unknown) {
-    console.error('❌ Error verifying initiation bank transfer:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to verify initiation bank transfer.';
+    logSafeError("adminInitiationPaymentController.error_verifying_initiation_bank_transfer", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to verify initiation bank transfer. Please try again later.',
     });
   }
 };
@@ -561,18 +528,7 @@ export const rejectInitiationBankTransfer = async (
 
     await application.save();
 
-    console.log('======================================');
-    console.log('❌ INITIATION BANK TRANSFER REJECTED');
-    console.log(`Application ID: ${application._id}`);
-    console.log(`Applicant: ${application.fullName || 'Not provided'}`);
-    console.log(`Package: ${application.initiationPackage || 'Not provided'}`);
-    console.log(
-      `Amount: $${Number(application.paymentAmount || 0).toFixed(2)}`,
-    );
-    console.log(`Email: ${application.email || 'Not provided'}`);
-    console.log(`Payment Status: ${application.paymentStatus}`);
-    console.log(`Bank Transfer Status: ${application.bankTransferStatus}`);
-    console.log('======================================');
+    logSafeEvent('adminInitiationPaymentController.initiation_bank_transfer_rejected');
 
     res.status(200).json({
       success: true,
@@ -580,16 +536,11 @@ export const rejectInitiationBankTransfer = async (
       application,
     });
   } catch (error: unknown) {
-    console.error('❌ Error rejecting initiation bank transfer:', error);
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Unable to reject initiation bank transfer.';
+    logSafeError("adminInitiationPaymentController.error_rejecting_initiation_bank_transfer", error);
 
     res.status(500).json({
       success: false,
-      message,
+      message: 'Unable to reject initiation bank transfer. Please try again later.',
     });
   }
 };

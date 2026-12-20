@@ -15,6 +15,9 @@ const privateAssetPrefixes = [
   'membership/passports/',
   'membership/signatures/',
   'ogboni-members/',
+  'users/',
+  'announcements/',
+  'iledi-ogboni-posts/',
   'private-legacy/',
 ];
 
@@ -27,6 +30,9 @@ const privateAssetIdMarkers = [
   'private-membership-passports-',
   'private-membership-signatures-',
   'private-ogboni-members-',
+  'private-users-',
+  'private-announcements-',
+  'private-iledi-ogboni-posts-',
 ];
 
 const uploadTokenPrefixes = {
@@ -43,6 +49,7 @@ const uploadTokenPrefixes = {
 export type PrivateUploadPurpose = keyof typeof uploadTokenPrefixes;
 
 const privateMediaFields = [
+  { field: 'image', publicIdField: 'imagePublicId' },
   { field: 'photo', publicIdField: 'photoPublicId' },
   { field: 'signature', publicIdField: 'signaturePublicId' },
   {

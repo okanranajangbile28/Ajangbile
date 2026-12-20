@@ -3,6 +3,7 @@ import { isValidObjectId } from 'mongoose';
 import slugify from 'slugify';
 import sanitizeHtml from 'sanitize-html';
 import OgboniBlog from '../models/OgboniBlog';
+import { logSafeError } from '../utils/safeLog';
 
 // =====================================================
 // VALIDATION AND SECURITY HELPERS
@@ -226,7 +227,7 @@ const handleError = (res: Response, error: unknown): void => {
     return;
   }
 
-  console.error('[OGBONI BLOG] Request failed.');
+  logSafeError('ogboniBlogController.article_request_failed', error);
 
   res.status(500).json({
     success: false,
@@ -337,7 +338,7 @@ export const getOgboniBlog = async (
         $inc: { views: 1 },
       },
       {
-        new: true,
+        returnDocument: 'after',
         timestamps: false,
       },
     ).lean();
@@ -454,7 +455,7 @@ export const updateOgboniBlog = async (
         $set: updateData,
       },
       {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       },
     ).lean();
@@ -581,8 +582,8 @@ export const getAdminOgboniBlogs = async (
       count: blogs.length,
       blogs: blogs.map((blog) => safeBlog(blog)),
     });
-  } catch {
-    console.error('Unable to retrieve admin Ogboni blogs.');
+  } catch (error) {
+    logSafeError('ogboniBlogController.admin_articles_retrieval_failed', error);
 
     res.status(500).json({
       success: false,
