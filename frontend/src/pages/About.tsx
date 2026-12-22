@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+
 const About = () => {
   return (
     <div className="md:pl-[84px] px-[16px] sm:px-[32px] md:pr-[62px] pt-[20px] pb-[80px] flex flex-col gap-[17px]">
@@ -45,6 +47,16 @@ const About = () => {
             tradition meets modern accessibility. We welcome everyone who
             desires to learn, grow, and reconnect with the rich heritage of
             African spirituality.
+            <br />
+            <br />
+            Read our public introduction to the{" "}
+            <Link
+              to="/ogboni"
+              className="text-[#4b0082] underline underline-offset-4"
+            >
+              Confederation of Ogboni Aborigine Fraternity of Nigeria (COAFN)
+            </Link>
+            .
           </div>
         </div>
       </div>

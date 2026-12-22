@@ -160,6 +160,11 @@ function OgboniPage() {
                 Iledi Ajangbile members' portal
               </Link>
               .
+              <br />
+              <br />
+              Application approval and formal initiation are separate stages.
+              The Iledi Ajangbile portal is for initiated Ogboni members who
+              already have login accounts.
             </p>
           </div>
 
@@ -173,6 +178,89 @@ function OgboniPage() {
             />
           </div>
         </div>
+
+        {/* =====================================================
+            HISTORICAL CONTEXT AND REFERENCES
+        ===================================================== */}
+
+        <section
+          aria-labelledby="ogboni-history-heading"
+          className="mb-20 rounded-3xl border border-yellow-500/50 bg-purple-900/70 p-6 sm:p-10"
+        >
+          <h2
+            id="ogboni-history-heading"
+            className="text-3xl sm:text-4xl font-bold text-yellow-400 mb-5"
+          >
+            Yoruba Ògbóni History and Cultural Context
+          </h2>
+
+          <div className="space-y-5 text-gray-200 leading-8">
+            <p>
+              Ògbóni, also known as Òṣùgbó in some Yoruba contexts, has a long
+              and locally varied history. Research on Oyo documents historical
+              political, judicial and religious roles associated with its
+              Ògbóni institution. The Harn Museum of Art also describes Yoruba
+              Ògbóni/Òsùgbó traditions and their historical connections with
+              community life, justice and well-being. These accounts concern
+              particular historical settings and should not be treated as a
+              description of every modern fraternity.
+            </p>
+
+            <p>
+              Scholarship has also examined Aborigine Ògbóni in relation to
+              Yoruba oral tradition and cultural practice. This research
+              provides cultural context and is not a complete profile of the
+              present-day COAFN organization.
+            </p>
+          </div>
+
+          <div className="mt-7 border-t border-yellow-500/30 pt-5">
+            <h3 className="text-xl font-bold text-yellow-300 mb-3">
+              Further reading
+            </h3>
+            <ul className="space-y-3 text-gray-200 leading-7">
+              <li>
+                Peter Morton-Williams, “The Yoruba Ogboni Cult in Oyo,”{" "}
+                <a
+                  href="https://www.cambridge.org/core/journals/africa/article/abs/yoruba-ogboni-cult-in-oyo/7FCE09DE6398DE55DE5785C970EDCCD6"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-yellow-300 underline underline-offset-4 hover:text-yellow-200"
+                >
+                  <em>Africa</em>, Cambridge University Press
+                </a>
+                .
+              </li>
+              <li>
+                Susan Cooksey, “The Faces of Justice and Peace: Arts of the
+                Yoruba Ògbóni/Òsùgbó Society,”{" "}
+                <a
+                  href="https://harn.ufl.edu/resources/the-faces-of-justice-and-peace-arts-of-the-yoruba-ogboni-osugbo-society/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-yellow-300 underline underline-offset-4 hover:text-yellow-200"
+                >
+                  Harn Museum of Art, University of Florida
+                </a>
+                .
+              </li>
+              <li>
+                Adebayoowa Isiaka Alimi-Adeniran, “A Cultural Analysis on the
+                Use of Yorùbá Orature in Initiation Rites into Aborigine Ògbóni
+                Fraternity,” 2021,{" "}
+                <a
+                  href="https://lasujournalofafricanstudies.org.ng/files/1660426796.pdf"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-yellow-300 underline underline-offset-4 hover:text-yellow-200"
+                >
+                  <em>Ọpáńbàtà: LASU Journal of African Studies</em>
+                </a>
+                .
+              </li>
+            </ul>
+          </div>
+        </section>
 
         {/* =====================================================
             CORE VALUES
